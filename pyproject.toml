@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hidden-dissent"
+version = "0.1.0"
+description = "Hidden Dissent, Visible Consensus: An Agent-Based Model of Private Beliefs, Public Expression, and Social Change"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "mesa[rec]>=3.5.0,<3.6.0",
+    "networkx>=3.2",
+    "numpy>=1.26",
+    "pandas>=2.1",
+    "scipy>=1.11",
+    "matplotlib>=3.8",
+    "solara>=1.40",
+    "altair>=5.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"

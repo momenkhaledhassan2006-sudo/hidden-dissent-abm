@@ -1,0 +1,21 @@
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+.ipynb_checkpoints/
+.DS_Store
+Thumbs.db
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# Keep generated summary CSVs and figures trackable
+!results/
+!results/*.csv
+!results/*.png
