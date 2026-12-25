@@ -14,8 +14,13 @@ Thumbs.db
 htmlcov/
 .mypy_cache/
 .ruff_cache/
+_tmp*/
 
-# Keep generated summary CSVs and figures trackable
+# Keep generated summary CSVs, figures, and archived legacy v1 artifacts trackable
 !results/
-!results/*.csv
-!results/*.png
+!results/data/
+!results/data/*.csv
+!results/figures/
+!results/figures/*.png
+!results/legacy_v1/
+!results/legacy_v1/**
