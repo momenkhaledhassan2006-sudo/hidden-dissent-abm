@@ -12,6 +12,7 @@ import pytest
 from hidden_dissent.config import SCENARIO_NAMES, SimulationConfig, get_scenario_config
 from hidden_dissent.metrics import compute_model_metrics
 from hidden_dissent.model import MODEL_METRIC_NAMES, HiddenDissentModel
+from hidden_dissent.network import build_relationship_graph, compute_node_centralities
 
 
 def build_custom_graph_model(
@@ -25,6 +26,15 @@ def build_custom_graph_model(
     influence_weights: Mapping[int, float] | None = None,
     dissent_costs: Mapping[int, float] | None = None,
     stubbornness: Mapping[int, float] | None = None,
+    ages: Mapping[int, float] | None = None,
+    experiences: Mapping[int, float] | None = None,
+    age_percentiles: Mapping[int, float] | None = None,
+    topic_experience_scores: Mapping[int, float] | None = None,
+    centralities: Mapping[int, float] | None = None,
+    susceptibilities: Mapping[int, float] | None = None,
+    trusts: Mapping[tuple[int, int], float] | None = None,
+    relationship_strengths: Mapping[tuple[int, int], float] | None = None,
+    blocks: Mapping[int, int] | None = None,
     received_signals: Mapping[int, list[tuple[float, float]]] | None = None,
 ) -> HiddenDissentModel:
     """Create a deterministic ``HiddenDissentModel`` over an explicit ``nx.Graph``."""
@@ -45,6 +55,12 @@ def build_custom_graph_model(
 
     model = HiddenDissentModel.from_config(base_cfg, rng=rng)
     model.graph = graph.copy()
+    for node_id in sorted(int(n) for n in model.graph.nodes()):
+        if blocks is not None and node_id in blocks:
+            model.graph.nodes[node_id]["block"] = int(blocks[node_id])
+        elif "block" not in model.graph.nodes[node_id]:
+            model.graph.nodes[node_id]["block"] = 0 if node_id < n_agents // 2 else 1
+
     model._layout_pos = nx.circular_layout(model.graph)
     model.grid = mesa.discrete_space.Network(
         model.graph,
@@ -53,8 +69,38 @@ def build_custom_graph_model(
     )
     model.space = model.grid
 
+    computed_centralities = compute_node_centralities(model.graph)
+    block_by_node = {
+        int(n): int(model.graph.nodes[n].get("block", 0))
+        for n in model.graph.nodes()
+    }
+    model.relationship_graph = build_relationship_graph(
+        model.graph,
+        block_by_node,
+        heterogeneous_attributes=base_cfg.heterogeneous_attributes,
+        trust_mean=base_cfg.trust_mean,
+        trust_std=base_cfg.trust_std,
+        relationship_std=base_cfg.relationship_std,
+        weak_bridge_strength=base_cfg.weak_bridge_strength,
+        rng=model._attr_rng,
+    )
+    if trusts is not None:
+        for (src, dst), t_val in trusts.items():
+            if model.relationship_graph.has_edge(src, dst):
+                model.relationship_graph[src][dst]["trust"] = float(t_val)
+    if relationship_strengths is not None:
+        for (src, dst), r_val in relationship_strengths.items():
+            if model.relationship_graph.has_edge(src, dst):
+                model.relationship_graph[src][dst]["relationship_strength"] = float(r_val)
+
     for node_id, agent in model._node_to_agent.items():
         agent.cell = model.grid[node_id]
+        agent.block = block_by_node[node_id]
+        agent.centrality = (
+            float(centralities[node_id])
+            if centralities is not None and node_id in centralities
+            else computed_centralities[node_id]
+        )
         if initial_beliefs is not None and node_id in initial_beliefs:
             agent.initial_belief = float(initial_beliefs[node_id])
         if private_beliefs is not None and node_id in private_beliefs:
@@ -70,6 +116,18 @@ def build_custom_graph_model(
             agent.dissent_cost = float(dissent_costs[node_id])
         if stubbornness is not None and node_id in stubbornness:
             agent.stubbornness = float(stubbornness[node_id])
+        age_map = age_percentiles if age_percentiles is not None else ages
+        exp_map = (
+            topic_experience_scores
+            if topic_experience_scores is not None
+            else experiences
+        )
+        if age_map is not None and node_id in age_map:
+            agent.age_percentile = float(age_map[node_id])
+        if exp_map is not None and node_id in exp_map:
+            agent.topic_experience_score = float(exp_map[node_id])
+        if susceptibilities is not None and node_id in susceptibilities:
+            agent.susceptibility = float(susceptibilities[node_id])
         if received_signals is not None and node_id in received_signals:
             agent.received_signals = [(float(s), float(q)) for s, q in received_signals[node_id]]
 
@@ -77,13 +135,21 @@ def build_custom_graph_model(
         name: (lambda m, metric=name: compute_model_metrics(m)[metric])
         for name in MODEL_METRIC_NAMES
     }
-    agent_reporters = {
-        "node_id": "node_id",
-        "private_belief": "private_belief",
-        "public_expression": "public_expression",
-        "dissent_cost": "dissent_cost",
-        "influence_weight": "influence_weight",
-    }
+    agent_reporters = (
+        {
+            "node_id": "node_id",
+            "private_belief": "private_belief",
+            "public_expression": "public_expression",
+            "dissent_cost": "dissent_cost",
+            "influence_weight": "influence_weight",
+            "age_percentile": "age_percentile",
+            "topic_experience_score": "topic_experience_score",
+            "centrality": "centrality",
+            "susceptibility": "susceptibility",
+        }
+        if base_cfg.collect_agent_data
+        else None
+    )
     model.datacollector = mesa.DataCollector(
         model_reporters=model_reporters,
         agent_reporters=agent_reporters,

@@ -1,4 +1,4 @@
-"""Decoupling and interface tests for Solara visualization vs. scientific model."""
+"""Decoupling, privacy, and interface tests for Solara visualization vs. scientific model."""
 
 from __future__ import annotations
 
@@ -7,6 +7,11 @@ import importlib
 import subprocess
 import sys
 from pathlib import Path
+
+import matplotlib
+import pytest
+
+matplotlib.use("Agg", force=True)
 
 
 def _run_fresh_python(code: str) -> subprocess.CompletedProcess[str]:
@@ -31,33 +36,177 @@ def test_model_runs_without_importing_solara_or_viz() -> None:
     assert proc.returncode == 0, proc.stderr
 
 
-def test_viz_imports_headless_without_experiments_or_sweeps() -> None:
-    """Importing hidden_dissent.viz succeeds headless without importing experiments."""
+def test_viz_imports_headless_without_experiments_or_analysis() -> None:
+    """Importing hidden_dissent.viz succeeds headless without importing experiments or analysis."""
     proc = _run_fresh_python(
         "import sys; "
         "import hidden_dissent.viz as viz; "
         "assert 'hidden_dissent.experiments' not in sys.modules, 'experiments imported by viz'; "
+        "assert 'hidden_dissent.analysis' not in sys.modules, 'analysis imported by viz'; "
         "assert viz.page is not None"
     )
     assert proc.returncode == 0, proc.stderr
 
 
-def test_viz_exposes_page_factory_and_model_params() -> None:
-    """viz exposes page, create_solara_page, and scenario/parameter controls."""
+def test_viz_exposes_page_factory_and_v2_model_params() -> None:
+    """viz exposes page, create_solara_page, all 12 scenarios + custom, and v2 controls."""
+    from hidden_dissent.config import SCENARIO_NAMES
+
     viz = importlib.import_module("hidden_dissent.viz")
 
     assert viz.page is not None
     assert callable(viz.create_solara_page)
-    custom_page = viz.create_solara_page("conformity_dissent")
-    assert custom_page is not None
-
     assert isinstance(viz.model_params, dict)
-    assert "scenario" in viz.model_params
-    assert len(viz.model_params) >= 4
+
+    params = viz.build_model_params("combined")
+    scenario_ctrl = params["scenario"]
+    assert scenario_ctrl["type"] == "Select"
+    assert scenario_ctrl["values"] == list(SCENARIO_NAMES) + ["custom"]
+    assert len(SCENARIO_NAMES) == 12
+
+    expected_controls = {
+        "scenario",
+        "dissent_cost",
+        "norm_nonlinearity",
+        "social_influence",
+        "stubbornness",
+        "confidence_bound",
+        "age_effect_mode",
+        "beta_experience_ep",
+        "beta_trust_ep",
+        "beta_age_norm",
+        "beta_relationship_norm",
+        "signal_rate",
+        "info_accuracy",
+        "info_trust_weight",
+        "true_state",
+        "n_agents",
+        "rng",
+    }
+    assert expected_controls.issubset(params.keys())
+
+    custom_params = viz.build_model_params("custom")
+    assert custom_params["scenario"]["value"] == "custom"
+
+
+@pytest.mark.parametrize(
+    "preset",
+    [
+        "emergence_symmetric",
+        "emergence_polarized",
+        "conformity_dissent",
+        "combined",
+        "institutional_shock",
+        "transition_community_bridge",
+    ],
+)
+def test_create_solara_page_works_across_scenario_families(preset: str) -> None:
+    """create_solara_page instantiates cleanly for emergence, persistence, and transition presets."""
+    viz = importlib.import_module("hidden_dissent.viz")
+    page = viz.create_solara_page(preset)
+    assert page is not None
+
+
+def test_solara_model_figures_and_post_shock_rendering_under_agg() -> None:
+    """_SolaraHiddenDissentModel, figures, and renderer work under Agg including post-shock topologies."""
+    viz = importlib.import_module("hidden_dissent.viz")
+
+    for scenario, steps in (
+        ("transition_network_rewire", 32),
+        ("transition_community_bridge", 32),
+    ):
+        model = viz._SolaraHiddenDissentModel(
+            scenario=scenario,
+            n_agents=20,
+            influence_mode="heterogeneous",
+            age_effect_mode="positive",
+            beta_experience_ep=1.0,
+            beta_trust_ep=0.8,
+            beta_age_norm=0.7,
+            beta_relationship_norm=1.1,
+            shock_step=5,
+            rng=42,
+        )
+        # Mesa 3.5 Reset compatibility keeps _scenario = None
+        assert getattr(model, "_scenario", None) is None
+
+        renderer = viz._RelationshipSpaceRenderer(model, backend="matplotlib")
+        renderer.setup_structure(
+            node_kwargs={"alpha": 0.0, "node_size": 1},
+            edge_kwargs={"style": "-"},
+        )
+        renderer.setup_agents(viz.observable_agent_portrayal)
+        renderer.post_process = viz._post_process_space
+
+        for _ in range(min(steps, 8)):
+            model.step()
+
+        # Render structure & agents after topology shock
+        renderer.render()
+
+        fig_obs = viz.build_observer_figure(model)
+        assert fig_obs._suptitle is not None
+        suptitle_text = fig_obs._suptitle.get_text().lower()
+        assert "observer diagnostic only" in suptitle_text
+        assert "unobservable" in suptitle_text
+
+        fig_inf = viz.build_influence_relationship_figure(model)
+        assert len(fig_inf.axes) >= 3
+
+        fig_sig = viz.build_signal_transfers_figure(model)
+        assert len(fig_sig.axes) >= 1
+
+
+def test_observable_portrayal_and_profiles_never_read_private_beliefs() -> None:
+    """observable_agent_portrayal and compute_agent_influence_profiles are strictly privacy-invariant."""
+    viz = importlib.import_module("hidden_dissent.viz")
+
+    m1 = viz._SolaraHiddenDissentModel(
+        scenario="combined",
+        n_agents=20,
+        influence_mode="heterogeneous",
+        age_effect_mode="positive",
+        beta_experience_ep=1.2,
+        beta_trust_ep=1.0,
+        beta_age_norm=0.9,
+        beta_relationship_norm=1.3,
+        rng=77,
+    )
+    m2 = viz._SolaraHiddenDissentModel(
+        scenario="combined",
+        n_agents=20,
+        influence_mode="heterogeneous",
+        age_effect_mode="positive",
+        beta_experience_ep=1.2,
+        beta_trust_ep=1.0,
+        beta_age_norm=0.9,
+        beta_relationship_norm=1.3,
+        rng=77,
+    )
+    m1.step()
+    m2.step()
+
+    # Scramble all private beliefs in m2 without changing public expressions or attributes
+    for a in m2.agents:
+        a.private_belief = 1.0 - a.private_belief
+        a.initial_belief = 1.0 - a.initial_belief
+    # Force recomputation of cached profiles
+    if hasattr(m2, "_viz_influence_cache"):
+        delattr(m2, "_viz_influence_cache")
+
+    prof1 = viz.compute_agent_influence_profiles(m1)
+    prof2 = viz.compute_agent_influence_profiles(m2)
+    assert prof1 == prof2
+
+    for nid in sorted(m1._node_to_agent.keys()):
+        p1 = viz.observable_agent_portrayal(m1._node_to_agent[nid])
+        p2 = viz.observable_agent_portrayal(m2._node_to_agent[nid])
+        assert p1.color == p2.color
+        assert p1.size == pytest.approx(p2.size, abs=0.0)
 
 
 def test_viz_source_decoupling_and_privacy_labeling() -> None:
-    """AST/source check confirms no sweeps in viz.py and explicit non-observability label."""
+    """AST/source check confirms no experiments/analysis imports or sweeps in viz.py."""
     viz = importlib.import_module("hidden_dissent.viz")
     viz_path = Path(viz.__file__)
     source = viz_path.read_text(encoding="utf-8")
@@ -77,7 +226,7 @@ def test_viz_source_decoupling_and_privacy_labeling() -> None:
             elif isinstance(node.func, ast.Attribute):
                 called_names.add(node.func.attr)
 
-    assert not any("experiments" in mod for mod in imported_modules)
+    assert not any("experiments" in mod or "analysis" in mod for mod in imported_modules)
     assert "run_all_experiments" not in called_names
     assert "run_single_experiment" not in called_names
     assert "batch_run" not in called_names
