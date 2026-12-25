@@ -2,29 +2,71 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 import numpy as np
 
+from hidden_dissent.network import network_segregation_assortativity
+
 if TYPE_CHECKING:
     from hidden_dissent.model import HiddenDissentModel
 
 
-def norm_salience(m: float, gamma: float) -> float:
+def _expit(z: float) -> float:
+    """Numerically stable logistic sigmoid ``1 / (1 + exp(-z))``."""
+    if z >= 0.0:
+        return 1.0 / (1.0 + math.exp(-z))
+    ez = math.exp(z)
+    return ez / (1.0 + ez)
+
+
+def norm_salience(m: float, gamma: float, mode: str = "hill") -> float:
     """Nonlinear norm-salience map ``g_gamma(m)`` mapping ``[0, 1] -> [0, 1]``."""
     if m <= 0.0:
         return 0.0
     if m >= 1.0:
         return 1.0
-    if gamma == 1.0:
-        return float(m)
-    m_gamma = float(m) ** float(gamma)
-    om_gamma = float(1.0 - m) ** float(gamma)
-    denom = m_gamma + om_gamma
-    if denom <= 0.0:
-        return 1.0 if m >= 0.5 else 0.0
-    return float(m_gamma / denom)
+
+    if mode == "hill":
+        if gamma == 1.0:
+            return float(m)
+        m_gamma = float(m) ** float(gamma)
+        om_gamma = float(1.0 - m) ** float(gamma)
+        denom = m_gamma + om_gamma
+        if denom <= 0.0:
+            return 1.0 if m >= 0.5 else 0.0
+        return float(m_gamma / denom)
+
+    if mode == "logistic":
+        kappa = 2.0 * float(gamma)
+        low = _expit(-0.5 * kappa)
+        high = _expit(0.5 * kappa)
+        denom = high - low
+        if denom <= 0.0:
+            return 0.5
+        val = (_expit(kappa * (float(m) - 0.5)) - low) / denom
+        return float(min(1.0, max(0.0, val)))
+
+    raise ValueError(f"Unknown norm_salience mode: {mode!r}")
+
+
+def compute_hidden_dissent_at_threshold(
+    beliefs: Sequence[float] | np.ndarray,
+    expressions: Sequence[float] | np.ndarray,
+    threshold: float = 0.50,
+) -> float:
+    """Compute fraction privately opposing the public majority at ``threshold`` while complying."""
+    b_arr = np.asarray(beliefs, dtype=float)
+    e_arr = np.asarray(expressions, dtype=float)
+    if b_arr.size == 0 or e_arr.size == 0:
+        return 0.0
+    mean_e = float(np.mean(e_arr))
+    maj_sign = 1 if (mean_e - threshold) >= 0.0 else -1
+    b_signs = np.where((b_arr - threshold) >= 0.0, 1, -1)
+    e_signs = np.where((e_arr - threshold) >= 0.0, 1, -1)
+    return float(np.mean((b_signs != maj_sign) & (e_signs == maj_sign)))
 
 
 def compute_model_metrics(model: HiddenDissentModel) -> dict[str, float]:
@@ -36,40 +78,75 @@ def compute_model_metrics(model: HiddenDissentModel) -> dict[str, float]:
             "mean_public_expression": 0.0,
             "mean_falsification_gap": 0.0,
             "signed_falsification_bias": 0.0,
-            "private_polarization": 0.0,
-            "public_polarization": 0.0,
-            "consensus_index": 1.0,
+            "private_dispersion": 0.0,
+            "public_dispersion": 0.0,
+            "private_bipolarity": 0.0,
+            "public_expression_concentration": 1.0,
+            "directional_agreement": 1.0,
             "hidden_dissent_fraction": 0.0,
+            "mean_belief_shift": 0.0,
+            "community_belief_gap": 0.0,
             "signal_transfer_count": float(len(model.last_signal_transfers)),
+            "signal_exposure_fraction": 0.0,
         }
 
     beliefs = np.array([float(a.private_belief) for a in agents], dtype=float)
+    initial_beliefs = np.array([float(a.initial_belief) for a in agents], dtype=float)
     expressions = np.array([float(a.public_expression) for a in agents], dtype=float)
+    blocks = np.array([int(a.block) for a in agents], dtype=int)
 
     mean_b = float(np.mean(beliefs))
     mean_e = float(np.mean(expressions))
     gap = float(np.mean(np.abs(expressions - beliefs)))
     signed_bias = float(mean_e - mean_b)
-    priv_pol = float(np.std(beliefs, ddof=0))
-    pub_pol = float(np.std(expressions, ddof=0))
+    priv_disp = float(np.std(beliefs, ddof=0))
+    pub_disp = float(np.std(expressions, ddof=0))
     var_e = float(np.var(expressions, ddof=0))
-    consensus = float(max(0.0, 1.0 - 4.0 * var_e))
+    pub_concentration = float(max(0.0, 1.0 - 4.0 * var_e))
 
-    maj_sign = 1 if (mean_e - 0.5) >= 0.0 else -1
+    neg_mask = beliefs < 0.5
+    pos_mask = ~neg_mask
+    f_neg = float(np.mean(neg_mask))
+    f_pos = 1.0 - f_neg
+    if f_neg > 0.0 and f_pos > 0.0:
+        mu_neg = float(np.mean(beliefs[neg_mask]))
+        mu_pos = float(np.mean(beliefs[pos_mask]))
+        priv_bipolarity = float(4.0 * f_neg * f_pos * ((mu_pos - mu_neg) ** 2))
+    else:
+        priv_bipolarity = 0.0
+
     b_signs = np.where((beliefs - 0.5) >= 0.0, 1, -1)
     e_signs = np.where((expressions - 0.5) >= 0.0, 1, -1)
-    hidden_dissent = float(np.mean((b_signs != maj_sign) & (e_signs == maj_sign)))
+    dir_agreement = float(np.mean(b_signs == e_signs))
+    hidden_dissent = compute_hidden_dissent_at_threshold(beliefs, expressions, 0.50)
+    mean_shift = float(np.mean(np.abs(beliefs - initial_beliefs)))
+
+    blk0 = beliefs[blocks == 0]
+    blk1 = beliefs[blocks == 1]
+    if blk0.size > 0 and blk1.size > 0:
+        comm_gap = float(abs(float(np.mean(blk0)) - float(np.mean(blk1))))
+    else:
+        comm_gap = 0.0
+
+    exposure = float(
+        sum(1 for a in agents if a.received_signals) / len(agents)
+    )
 
     return {
         "mean_private_belief": mean_b,
         "mean_public_expression": mean_e,
         "mean_falsification_gap": gap,
         "signed_falsification_bias": signed_bias,
-        "private_polarization": priv_pol,
-        "public_polarization": pub_pol,
-        "consensus_index": consensus,
+        "private_dispersion": priv_disp,
+        "public_dispersion": pub_disp,
+        "private_bipolarity": priv_bipolarity,
+        "public_expression_concentration": pub_concentration,
+        "directional_agreement": dir_agreement,
         "hidden_dissent_fraction": hidden_dissent,
+        "mean_belief_shift": mean_shift,
+        "community_belief_gap": comm_gap,
         "signal_transfer_count": float(len(model.last_signal_transfers)),
+        "signal_exposure_fraction": exposure,
     }
 
 
@@ -125,3 +202,14 @@ def cascade_jump_stats(series: Sequence[float]) -> dict[str, float]:
         "total_net_change": float(arr[-1] - arr[0]),
         "peak_step": float(peak_idx),
     }
+
+
+__all__ = [
+    "norm_salience",
+    "compute_hidden_dissent_at_threshold",
+    "compute_model_metrics",
+    "bimodality_coefficient",
+    "hysteresis_area",
+    "cascade_jump_stats",
+    "network_segregation_assortativity",
+]
