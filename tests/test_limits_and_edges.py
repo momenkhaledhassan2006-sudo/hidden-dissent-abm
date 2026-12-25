@@ -1,8 +1,11 @@
-"""Limiting-behavior tests and boundary/validation edge cases."""
+"""Limiting-behavior tests, equal-influence reductions, and boundary/validation edge cases."""
 
 from __future__ import annotations
 
+import math
+
 import networkx as nx
+import pandas as pd
 import pytest
 
 from hidden_dissent.config import SimulationConfig
@@ -33,7 +36,7 @@ def test_zero_dissent_cost_limit() -> None:
         assert metrics["hidden_dissent_fraction"] == 0.0
 
 
-@pytest.mark.parametrize("belief_mode", ["convex_fj", "bayesian_log_odds"])
+@pytest.mark.parametrize("belief_mode", ["convex_fj", "weighted_logit_pooling"])
 def test_disabled_social_influence_limit(belief_mode: str) -> None:
     """When social_influence=0.0, neighbor public expressions do not alter private beliefs."""
     graph = nx.complete_graph(5)
@@ -120,7 +123,7 @@ def test_no_new_information_limit(signal_rate: float, info_weight: float) -> Non
         )
 
 
-@pytest.mark.parametrize("belief_mode", ["convex_fj", "bayesian_log_odds"])
+@pytest.mark.parametrize("belief_mode", ["convex_fj", "weighted_logit_pooling"])
 def test_pure_anchoring_limit(belief_mode: str) -> None:
     """With stubbornness=1.0, social_influence=0.0, info_weight=0.0, belief equals initial_belief."""
     cfg = SimulationConfig(
@@ -137,7 +140,7 @@ def test_pure_anchoring_limit(belief_mode: str) -> None:
     )
     model = HiddenDissentModel.from_config(cfg, rng=5)
     initial = {a.node_id: a.initial_belief for a in model.agents}
-    if belief_mode == "bayesian_log_odds":
+    if belief_mode == "weighted_logit_pooling":
         # Avoid exact 0/1 clamping distortion in logit test by keeping interior values
         for a in model.agents:
             clamped = min(0.99, max(0.01, a.initial_belief))
@@ -150,6 +153,287 @@ def test_pure_anchoring_limit(belief_mode: str) -> None:
 
     for node_id, b0 in initial.items():
         assert model._node_to_agent[node_id].private_belief == pytest.approx(b0, abs=1e-12)
+
+
+@pytest.mark.parametrize("agg", ["exponential", "additive"])
+def test_heterogeneous_with_zero_betas_matches_uniform_bit_for_bit(agg: str) -> None:
+    """influence_mode='heterogeneous' with all beta_*=0 matches 'uniform' bit-for-bit."""
+    common = dict(
+        n_agents=30,
+        network_type="barabasi_albert",
+        avg_degree=4,
+        influence_aggregation=agg,
+        age_effect_mode="inverted_u",
+        age_experience_corr=0.6,
+        trust_mean=0.5,
+        trust_std=0.25,
+        relationship_std=0.25,
+        signal_rate=0.25,
+        info_accuracy=0.80,
+        base_source_credibility=0.85,
+        belief_noise_std=0.02,
+        dissent_cost_std=0.2,
+    )
+    m_uni = HiddenDissentModel(influence_mode="uniform", rng=123, **common)
+    m_het = HiddenDissentModel(influence_mode="heterogeneous", rng=123, **common)
+
+    for _ in range(15):
+        m_uni.step()
+        m_het.step()
+
+    pd.testing.assert_frame_equal(
+        m_uni.datacollector.get_model_vars_dataframe(),
+        m_het.datacollector.get_model_vars_dataframe(),
+        check_exact=True,
+    )
+    pd.testing.assert_frame_equal(
+        m_uni.datacollector.get_agent_vars_dataframe(),
+        m_het.datacollector.get_agent_vars_dataframe(),
+        check_exact=True,
+    )
+    assert sorted(m_uni.graph.edges()) == sorted(m_het.graph.edges())
+
+
+@pytest.mark.parametrize("agg", ["exponential", "additive"])
+def test_uniform_attributes_recover_equal_influence_even_with_nonzero_betas(agg: str) -> None:
+    """When agent and edge attributes are uniform, nonzero betas still give equal influence."""
+    graph = nx.cycle_graph(6)  # regular graph -> equal centrality C_j = 1.0 for all j
+    cfg_zero = SimulationConfig(
+        n_agents=6,
+        influence_mode="uniform",
+        influence_aggregation=agg,
+        heterogeneous_attributes=False,
+        social_influence=0.45,
+        dissent_cost=2.5,
+        signal_rate=0.0,
+        belief_noise_std=0.0,
+    )
+    cfg_nonzero = SimulationConfig(
+        n_agents=6,
+        influence_mode="heterogeneous",
+        influence_aggregation=agg,
+        heterogeneous_attributes=False,
+        age_effect_mode="positive",
+        beta_age_ep=1.5,
+        beta_experience_ep=2.0,
+        beta_trust_ep=1.2,
+        beta_relationship_ep=0.8,
+        beta_centrality_ep=1.1,
+        beta_age_norm=1.4,
+        beta_experience_norm=0.9,
+        beta_trust_norm=1.3,
+        beta_relationship_norm=1.7,
+        beta_centrality_norm=0.6,
+        social_influence=0.45,
+        dissent_cost=2.5,
+        signal_rate=0.0,
+        belief_noise_std=0.0,
+    )
+    priv = {0: 0.1, 1: 0.2, 2: 0.4, 3: 0.6, 4: 0.8, 5: 0.9}
+    pub = {0: 0.2, 1: 0.9, 2: 0.3, 3: 0.8, 4: 0.5, 5: 0.7}
+
+    m_zero = build_custom_graph_model(
+        graph, config=cfg_zero, rng=17, private_beliefs=priv, public_expressions=pub
+    )
+    m_nonzero = build_custom_graph_model(
+        graph, config=cfg_nonzero, rng=17, private_beliefs=priv, public_expressions=pub
+    )
+
+    for _ in range(5):
+        m_zero.step()
+        m_nonzero.step()
+
+    for i in range(6):
+        assert m_nonzero._node_to_agent[i].private_belief == pytest.approx(
+            m_zero._node_to_agent[i].private_belief, abs=1e-12
+        )
+        assert m_nonzero._node_to_agent[i].public_expression == pytest.approx(
+            m_zero._node_to_agent[i].public_expression, abs=1e-12
+        )
+
+
+def test_zero_effect_limits_for_age_experience_trust_relationship_and_susceptibility() -> None:
+    """Verify exact invariance when individual attribute weights or susceptibility are zero."""
+    graph = nx.star_graph(3)
+    priv = {0: 0.40, 1: 0.45, 2: 0.50, 3: 0.55}
+    pub = {0: 0.60, 1: 0.30, 2: 0.55, 3: 0.85}
+
+    # 1. Zero age effect: age_effect_mode="zero" vs nonzero beta_age_* or beta_age_*=0
+    for age_cfg in (
+        SimulationConfig(
+            n_agents=4,
+            influence_mode="heterogeneous",
+            age_effect_mode="zero",
+            beta_age_ep=2.5,
+            beta_age_norm=2.5,
+            signal_rate=0.0,
+        ),
+        SimulationConfig(
+            n_agents=4,
+            influence_mode="heterogeneous",
+            age_effect_mode="positive",
+            beta_age_ep=0.0,
+            beta_age_norm=0.0,
+            signal_rate=0.0,
+        ),
+    ):
+        m_a = build_custom_graph_model(
+            graph,
+            config=age_cfg,
+            private_beliefs=priv,
+            public_expressions=pub,
+            ages={0: 0.1, 1: 0.1, 2: 0.5, 3: 0.9},
+        )
+        m_b = build_custom_graph_model(
+            graph,
+            config=age_cfg,
+            private_beliefs=priv,
+            public_expressions=pub,
+            ages={0: 0.9, 1: 0.95, 2: 0.05, 3: 0.1},
+        )
+        m_a.step()
+        m_b.step()
+        for i in range(4):
+            assert m_a._node_to_agent[i].private_belief == pytest.approx(
+                m_b._node_to_agent[i].private_belief, abs=0.0
+            )
+            assert m_a._node_to_agent[i].public_expression == pytest.approx(
+                m_b._node_to_agent[i].public_expression, abs=0.0
+            )
+
+    # 2. Zero experience effect (beta_experience_*=0, credibility_experience_weight=0)
+    cfg_exp0 = SimulationConfig(
+        n_agents=4,
+        influence_mode="heterogeneous",
+        beta_experience_ep=0.0,
+        beta_experience_norm=0.0,
+        credibility_experience_weight=0.0,
+        signal_rate=1.0,
+        signal_seed_mode="fixed",
+        signal_noise_scale=0.0,
+    )
+    m_exp_a = build_custom_graph_model(
+        graph, config=cfg_exp0, private_beliefs=priv, public_expressions=pub,
+        experiences={0: 0.0, 1: 0.1, 2: 0.2, 3: 0.3},
+    )
+    m_exp_b = build_custom_graph_model(
+        graph, config=cfg_exp0, private_beliefs=priv, public_expressions=pub,
+        experiences={0: 1.0, 1: 0.9, 2: 0.8, 3: 0.7},
+    )
+    m_exp_a.step()
+    m_exp_b.step()
+    for i in range(4):
+        assert m_exp_a._node_to_agent[i].private_belief == pytest.approx(
+            m_exp_b._node_to_agent[i].private_belief, abs=0.0
+        )
+
+    # 3. Zero trust effect (beta_trust_*=0, info_trust_weight=0)
+    cfg_t0 = SimulationConfig(
+        n_agents=4,
+        influence_mode="heterogeneous",
+        beta_trust_ep=0.0,
+        beta_trust_norm=0.0,
+        info_trust_weight=0.0,
+        signal_rate=1.0,
+        signal_seed_mode="fixed",
+        signal_noise_scale=0.0,
+    )
+    m_t_a = build_custom_graph_model(
+        graph, config=cfg_t0, private_beliefs=priv, public_expressions=pub,
+        trusts={(1, 0): 0.0, (2, 0): 0.0, (3, 0): 0.0, (0, 1): 0.0, (0, 2): 0.0, (0, 3): 0.0},
+    )
+    m_t_b = build_custom_graph_model(
+        graph, config=cfg_t0, private_beliefs=priv, public_expressions=pub,
+        trusts={(1, 0): 1.0, (2, 0): 1.0, (3, 0): 1.0, (0, 1): 1.0, (0, 2): 1.0, (0, 3): 1.0},
+    )
+    m_t_a.step()
+    m_t_b.step()
+    for i in range(4):
+        assert m_t_a._node_to_agent[i].private_belief == pytest.approx(
+            m_t_b._node_to_agent[i].private_belief, abs=0.0
+        )
+
+    # 4. Zero relationship effect (beta_relationship_*=0, tx_relationship_weight=0)
+    cfg_r0 = SimulationConfig(
+        n_agents=4,
+        influence_mode="heterogeneous",
+        beta_relationship_ep=0.0,
+        beta_relationship_norm=0.0,
+        tx_relationship_weight=0.0,
+        signal_rate=1.0,
+        signal_seed_mode="fixed",
+        signal_noise_scale=0.0,
+    )
+    m_r_a = build_custom_graph_model(
+        graph, config=cfg_r0, private_beliefs=priv, public_expressions=pub,
+        relationship_strengths={(1, 0): 0.0, (0, 1): 0.0, (2, 0): 0.0, (0, 2): 0.0, (3, 0): 0.0, (0, 3): 0.0},
+    )
+    m_r_b = build_custom_graph_model(
+        graph, config=cfg_r0, private_beliefs=priv, public_expressions=pub,
+        relationship_strengths={(1, 0): 1.0, (0, 1): 1.0, (2, 0): 1.0, (0, 2): 1.0, (3, 0): 1.0, (0, 3): 1.0},
+    )
+    m_r_a.step()
+    m_r_b.step()
+    for i in range(4):
+        assert m_r_a._node_to_agent[i].private_belief == pytest.approx(
+            m_r_b._node_to_agent[i].private_belief, abs=0.0
+        )
+
+    # 5. Susceptibility=0.0 ignores social peers in belief update while keeping info + anchor + norm
+    cfg_susc = SimulationConfig(
+        n_agents=2,
+        stubbornness=0.25,
+        social_influence=0.60,
+        info_weight=0.50,
+        confidence_bound=1.0,
+        dissent_cost=2.0,
+        norm_nonlinearity=1.0,
+        signal_rate=1.0,
+        signal_seed_mode="fixed",
+        info_accuracy=1.0,
+        signal_noise_scale=0.0,
+        true_state=0.10,
+        base_source_credibility=0.80,
+        signal_ttl=0,
+    )
+    m_s0 = build_custom_graph_model(
+        nx.path_graph(2),
+        config=cfg_susc,
+        initial_beliefs={0: 0.20, 1: 0.90},
+        private_beliefs={0: 0.40, 1: 0.90},
+        public_expressions={0: 0.50, 1: 0.95},
+        susceptibilities={0: 0.0, 1: 1.0},
+    )
+    m_s0.step()
+    # Agent 0 ignores peer 1's e=0.95 in belief update, updating solely from anchor, self, and signal
+    w_info = 0.50 * 0.80
+    expected_b0 = (0.25 * 0.20 + 0.75 * 0.40 + w_info * 0.10) / (1.0 + w_info)
+    assert m_s0._node_to_agent[0].private_belief == pytest.approx(expected_b0, abs=1e-12)
+    # Normative expression still responds to neighbor 1's expression 0.95
+    expected_e0 = (expected_b0 + 2.0 * 0.95) / 3.0
+    assert m_s0._node_to_agent[0].public_expression == pytest.approx(expected_e0, abs=1e-12)
+
+    # Susceptibility=1.0 reproduces standard social_influence update
+    m_s1_explicit = build_custom_graph_model(
+        nx.path_graph(2),
+        config=cfg_susc,
+        initial_beliefs={0: 0.20, 1: 0.90},
+        private_beliefs={0: 0.40, 1: 0.90},
+        public_expressions={0: 0.50, 1: 0.95},
+        susceptibilities={0: 1.0, 1: 1.0},
+    )
+    m_s1_default = build_custom_graph_model(
+        nx.path_graph(2),
+        config=cfg_susc,
+        initial_beliefs={0: 0.20, 1: 0.90},
+        private_beliefs={0: 0.40, 1: 0.90},
+        public_expressions={0: 0.50, 1: 0.95},
+    )
+    m_s1_explicit.step()
+    m_s1_default.step()
+    assert m_s1_explicit._node_to_agent[0].private_belief == pytest.approx(
+        m_s1_default._node_to_agent[0].private_belief, abs=0.0
+    )
 
 
 def test_isolated_nodes_express_private_belief() -> None:
@@ -195,14 +479,15 @@ def test_isolated_nodes_express_private_belief() -> None:
 
 
 def test_single_agent_and_zero_signal_edge_cases() -> None:
-    """Verify n_agents=1, signal_quality=0.0, delta_hop=0.0, signal_ttl=0, and BC edge cases."""
+    """Verify n_agents=1, base_source_credibility=0.0, delta_hop=0.0, signal_ttl=0, and BC edge cases."""
     # n_agents=1
     m_one = HiddenDissentModel(
         n_agents=1,
         avg_degree=4,
         dissent_cost=3.0,
         signal_rate=1.0,
-        signal_quality=0.9,
+        info_accuracy=0.9,
+        base_source_credibility=0.9,
         true_state=0.1,
         init_belief_mean=0.8,
         init_belief_std=0.0,
@@ -212,18 +497,19 @@ def test_single_agent_and_zero_signal_edge_cases() -> None:
     )
     m_one.step()
     metrics = compute_model_metrics(m_one)
-    assert metrics["private_polarization"] == 0.0
-    assert metrics["public_polarization"] == 0.0
-    assert metrics["consensus_index"] == 1.0
+    assert metrics["private_dispersion"] == 0.0
+    assert metrics["public_dispersion"] == 0.0
+    assert metrics["public_expression_concentration"] == 1.0
     assert m_one._node_to_agent[0].public_expression == pytest.approx(
         m_one._node_to_agent[0].private_belief, abs=0.0
     )
 
-    # signal_quality=0.0 -> no forwarding and no belief pull from zero-quality signals
+    # base_source_credibility=0.0 (with phi_X=0, omega_T=0) -> no forwarding and no belief pull
     m_q0 = HiddenDissentModel(
         n_agents=10,
         signal_rate=1.0,
-        signal_quality=0.0,
+        info_accuracy=0.9,
+        base_source_credibility=0.0,
         info_weight=0.8,
         social_influence=0.0,
         stubbornness=0.5,
@@ -236,12 +522,13 @@ def test_single_agent_and_zero_signal_edge_cases() -> None:
     for a in m_q0.agents:
         assert a.private_belief == pytest.approx(0.6, abs=1e-12)
 
-    # delta_hop=0.0 -> forwarded packets carry q=0.0 so hop-1 neighbors ignore them and stop BFS
+    # delta_hop=0.0 -> forwarded packets carry r=0.0 so hop-1 neighbors ignore them and stop BFS
     graph = nx.path_graph(3)  # 0 - 1 - 2
     cfg_dh0 = SimulationConfig(
         n_agents=3,
         signal_rate=1.0,
-        signal_quality=0.9,
+        info_accuracy=0.9,
+        base_source_credibility=0.9,
         delta_hop=0.0,
         p_tx=1.0,
         signal_ttl=3,
@@ -258,17 +545,18 @@ def test_single_agent_and_zero_signal_edge_cases() -> None:
         private_beliefs={0: 0.7, 1: 0.7, 2: 0.7},
     )
     m_dh0.step()
-    # Node 0 updates from seed signal; nodes 1 and 2 remain at 0.7 because forwarded q_next == 0.0
+    # Node 0 updates from seed signal; nodes 1 and 2 remain at 0.7 because forwarded r_next == 0.0
     assert m_dh0._node_to_agent[0].private_belief < 0.7
     assert m_dh0._node_to_agent[1].private_belief == pytest.approx(0.7, abs=1e-12)
     assert m_dh0._node_to_agent[2].private_belief == pytest.approx(0.7, abs=1e-12)
-    assert all(q == 0.0 for _, _, _, q in m_dh0.last_signal_transfers)
+    assert m_dh0.last_signal_transfers == []
 
     # signal_ttl=0 -> seed node receives packet, zero edge transfers
     cfg_ttl0 = SimulationConfig(
         n_agents=3,
         signal_rate=1.0,
-        signal_quality=0.9,
+        info_accuracy=0.9,
+        base_source_credibility=0.9,
         signal_ttl=0,
         signal_seed_mode="fixed",
     )
@@ -293,7 +581,29 @@ def test_single_agent_and_zero_signal_edge_cases() -> None:
         {"rewire_prob": 1.2},
         {"homophily": -0.05},
         {"influence_mode": "invalid_mode"},
-        {"belief_update_mode": "invalid_update"},
+        {"influence_aggregation": "multiplicative"},
+        {"age_effect_mode": "quadratic"},
+        {"age_experience_corr": -1.1},
+        {"age_experience_corr": 1.1},
+        {"trust_mean": -0.1},
+        {"trust_mean": 1.1},
+        {"trust_std": -0.1},
+        {"relationship_std": -0.1},
+        {"weak_bridge_strength": -0.1},
+        {"weak_bridge_strength": 1.1},
+        {"susceptibility_std": -0.1},
+        {"susceptibility_std": math.nan},
+        {"beta_age_ep": math.inf},
+        {"beta_experience_ep": math.nan},
+        {"beta_trust_ep": -math.inf},
+        {"beta_relationship_ep": math.nan},
+        {"beta_centrality_ep": math.inf},
+        {"beta_age_norm": math.nan},
+        {"beta_experience_norm": math.inf},
+        {"beta_trust_norm": math.nan},
+        {"beta_relationship_norm": -math.inf},
+        {"beta_centrality_norm": math.nan},
+        {"belief_update_mode": "bayesian_log_odds"},
         {"stubbornness": -0.1},
         {"stubbornness": 1.1},
         {"social_influence": -0.1},
@@ -303,9 +613,19 @@ def test_single_agent_and_zero_signal_edge_cases() -> None:
         {"dissent_cost": -0.5},
         {"dissent_cost_std": -0.1},
         {"norm_nonlinearity": 0.9},
+        {"norm_salience_mode": "tanh"},
         {"signal_rate": -0.1},
         {"signal_rate": 1.1},
-        {"signal_quality": 1.2},
+        {"info_accuracy": -0.1},
+        {"info_accuracy": 1.2},
+        {"base_source_credibility": -0.1},
+        {"base_source_credibility": 1.1},
+        {"credibility_experience_weight": -0.1},
+        {"credibility_experience_weight": 1.1},
+        {"info_trust_weight": -0.1},
+        {"info_trust_weight": 1.1},
+        {"tx_relationship_weight": -1.1},
+        {"tx_relationship_weight": 1.1},
         {"true_state": -0.2},
         {"signal_noise_scale": -0.1},
         {"belief_noise_std": -0.1},
@@ -315,6 +635,8 @@ def test_single_agent_and_zero_signal_edge_cases() -> None:
         {"signal_seed_mode": "invalid_seed"},
         {"init_belief_mean": 1.2},
         {"init_belief_std": -0.1},
+        {"init_belief_block1_mean": -0.1},
+        {"init_belief_block1_mean": 1.1},
         {"init_expression_mean": -0.1},
         {"init_expression_std": -0.1},
         {"shock_step": 0},
@@ -322,6 +644,10 @@ def test_single_agent_and_zero_signal_edge_cases() -> None:
         {"shock_cost_multiplier": -0.1},
         {"shock_rewire_fraction": 1.5},
         {"shock_homophily": -0.1},
+        {"shock_signal_rate": 1.1},
+        {"shock_info_accuracy": -0.1},
+        {"shock_bridge_count": -1},
+        {"shock_credibility_multiplier": -0.1},
     ],
 )
 def test_simulation_config_validation_rejects_invalid_bounds(bad_kwargs: dict[str, object]) -> None:

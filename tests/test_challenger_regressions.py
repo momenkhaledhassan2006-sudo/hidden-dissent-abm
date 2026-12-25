@@ -29,8 +29,41 @@ def test_explicit_none_overrides_are_not_silently_dropped() -> None:
     m_shock = HiddenDissentModel(scenario="institutional_shock", shock_step=None, rng=42)
     assert m_shock.config.shock_step is None
 
+    m_blk1 = HiddenDissentModel(scenario="emergence_polarized", init_belief_block1_mean=None, rng=42)
+    assert m_blk1.config.init_belief_block1_mean is None
 
-@pytest.mark.parametrize("scenario", ["info_only", "social_influence", "institutional_shock"])
+    m_bridge = HiddenDissentModel(weak_bridge_strength=0.15, rng=42)
+    assert m_bridge.config.weak_bridge_strength == 0.15
+    m_bridge_none = HiddenDissentModel.from_config(
+        replace(m_bridge.config, weak_bridge_strength=None), rng=42
+    )
+    assert m_bridge_none.config.weak_bridge_strength is None
+
+
+def test_collect_agent_data_false_preserves_exact_model_metrics() -> None:
+    """Disabling agent-table collection must produce bit-for-bit identical model metrics."""
+    m_on = HiddenDissentModel(scenario="combined", n_agents=20, collect_agent_data=True, rng=77)
+    m_off = HiddenDissentModel(scenario="combined", n_agents=20, collect_agent_data=False, rng=77)
+
+    for _ in range(12):
+        m_on.step()
+        m_off.step()
+
+    df_on = m_on.datacollector.get_model_vars_dataframe()
+    df_off = m_off.datacollector.get_model_vars_dataframe()
+    np.testing.assert_allclose(
+        df_on.to_numpy(dtype=float),
+        df_off.to_numpy(dtype=float),
+        rtol=0.0,
+        atol=0.0,
+    )
+    assert not m_off.datacollector.agent_reporters
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    ["emergence_polarized", "info_only", "social_influence", "institutional_shock"],
+)
 def test_run_mesa_batch_matches_run_single_experiment(scenario: str) -> None:
     """``run_mesa_batch`` must match ``run_single_experiment`` bit-for-bit across scenarios."""
     base_cfg = replace(get_scenario_config(scenario), n_agents=15, steps=10)
