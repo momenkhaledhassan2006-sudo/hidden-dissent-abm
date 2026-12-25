@@ -13,6 +13,7 @@ from hidden_dissent.metrics import (
     compute_model_metrics,
     hysteresis_area,
     norm_salience,
+    slope_matched_logistic_kappa,
 )
 from hidden_dissent.model import MODEL_METRIC_NAMES, HiddenDissentModel
 from hidden_dissent.network import (
@@ -46,6 +47,7 @@ __all__ = [
     "rewire_network_step",
     "network_segregation_assortativity",
     "norm_salience",
+    "slope_matched_logistic_kappa",
     "compute_hidden_dissent_at_threshold",
     "compute_model_metrics",
     "bimodality_coefficient",

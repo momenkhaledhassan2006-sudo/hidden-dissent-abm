@@ -334,11 +334,11 @@ def test_all_six_shock_types_and_live_centrality_refresh() -> None:
         shock_type="influence_redistribution",
         rng=11,
     )
-    exp_before = {a.node_id: a.experience for a in m_red.agents}
+    exp_before = {a.node_id: a.topic_experience_score for a in m_red.agents}
     for _ in range(3):
         m_red.step()
     assert m_red._active_age_effect_mode == "negative"
-    exp_after = {a.node_id: a.experience for a in m_red.agents}
+    exp_after = {a.node_id: a.topic_experience_score for a in m_red.agents}
     assert sorted(exp_after.values()) == pytest.approx(sorted(exp_before.values()), abs=1e-12)
     assert exp_after != exp_before
     # Check live potential helper respects _active_age_effect_mode

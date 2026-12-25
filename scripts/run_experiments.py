@@ -23,7 +23,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     mode_group.add_argument(
         "--full",
         action="store_true",
-        help="Run the full 20/15-seed controlled experimental suite (default).",
+        help="Run the full 100/200-seed controlled experimental suite (default).",
     )
     parser.add_argument(
         "--output-dir",
@@ -53,7 +53,7 @@ def main(argv: list[str] | None = None) -> int:
     figures_dir = output_dir / "figures"
 
     if not args.figures_only:
-        mode_label = "quick (5 seeds)" if quick else "full (20/15 seeds)"
+        mode_label = "quick (5 seeds)" if quick else "full (100/200 matched seeds)"
         print(f"Running Hidden Dissent experimental programme [{mode_label}] -> {data_dir}")
         t0 = time.perf_counter()
         if quick:

@@ -191,9 +191,14 @@ def _execute_task(
 
     elif extra_mode == "age_exp_groups":
         ep_out, norm_out = _compute_outgoing_influence_shares(model)
-        ages = np.array([model._node_to_agent[i].age for i in range(run_cfg.n_agents)])
+        ages = np.array(
+            [model._node_to_agent[i].age_percentile for i in range(run_cfg.n_agents)]
+        )
         exps = np.array(
-            [model._node_to_agent[i].experience for i in range(run_cfg.n_agents)]
+            [
+                model._node_to_agent[i].topic_experience_score
+                for i in range(run_cfg.n_agents)
+            ]
         )
         inexp_older = (ages >= 0.65) & (exps <= 0.35)
         exp_younger = (ages <= 0.35) & (exps >= 0.65)
@@ -222,10 +227,10 @@ def _execute_task(
             if not (np.isnan(io_norm) or np.isnan(ey_norm))
             else np.nan
         )
-        final_row["corr_age_ep_infl"] = _safe_spearman(ages, ep_out)
-        final_row["corr_exp_ep_infl"] = _safe_spearman(exps, ep_out)
-        final_row["corr_age_norm_infl"] = _safe_spearman(ages, norm_out)
-        final_row["corr_exp_norm_infl"] = _safe_spearman(exps, norm_out)
+        final_row["corr_age_percentile_ep_infl"] = _safe_spearman(ages, ep_out)
+        final_row["corr_topic_experience_ep_infl"] = _safe_spearman(exps, ep_out)
+        final_row["corr_age_percentile_norm_infl"] = _safe_spearman(ages, norm_out)
+        final_row["corr_topic_experience_norm_infl"] = _safe_spearman(exps, norm_out)
 
     elif extra_mode == "block_stats":
         agents = [model._node_to_agent[i] for i in range(run_cfg.n_agents)]
@@ -598,8 +603,8 @@ def run_exp2_age_vs_expertise(
                 (
                     cfg,
                     {
-                        "beta_age": 0.0,
-                        "beta_experience": float(beta_x),
+                        "beta_age_percentile": 0.0,
+                        "beta_topic_experience": float(beta_x),
                         "age_effect_mode": "zero",
                         "age_experience_corr": float(rho_ax),
                     },
@@ -631,8 +636,8 @@ def run_exp2_age_vs_expertise(
                     (
                         cfg,
                         {
-                            "beta_age": float(beta_a),
-                            "beta_experience": float(beta_x),
+                            "beta_age_percentile": float(beta_a),
+                            "beta_topic_experience": float(beta_x),
                             "age_effect_mode": age_mode,
                             "age_experience_corr": float(rho_ax),
                         },
@@ -797,13 +802,18 @@ def run_exp7_factorial_interactions(
     *,
     quick: bool = False,
 ) -> pd.DataFrame:
-    """Run 2^4 factorial over (beta_T, beta_X, beta_A, beta_R) in {0.0, 1.5}^4."""
+    """Run 2^4 factorial over (beta_T, beta_X, beta_A, beta_R) across network configurations."""
+    comb_base = get_scenario_config("combined")
     contexts = (
-        {"persistence_combined": get_scenario_config("combined")}
+        {"persistence_combined_ws": comb_base}
         if quick
         else {
-            "persistence_combined": get_scenario_config("combined"),
-            "emergence_polarized": get_scenario_config("emergence_polarized"),
+            "persistence_combined_ws": comb_base,
+            "persistence_combined_ba": replace(comb_base, network_type="barabasi_albert"),
+            "persistence_combined_sbm": replace(
+                comb_base, network_type="homophilic_sbm", homophily=0.70
+            ),
+            "emergence_polarized_sbm": get_scenario_config("emergence_polarized"),
         }
     )
     specs: list[tuple[SimulationConfig, dict[str, Any], bool, str | None]] = []
@@ -852,18 +862,17 @@ def run_exp8_gamma_nonlinearity(
     *,
     quick: bool = False,
 ) -> pd.DataFrame:
-    """Sweep gamma in {1, 1.5, 2, 3, 4, 6, 8} across dissent_cost and Hill vs. logistic."""
+    """Sweep matched midpoint slope gamma in {1..8} across dissent_cost for Hill vs. slope-matched logistic."""
     base = get_scenario_config("combined")
     cost_grid = (0.0, 1.5, 2.5, 4.0) if not quick else (0.0, 2.0, 4.0)
-    hill_gammas = (
+    gammas = (
         (1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0)
         if not quick
         else (1.0, 2.0, 4.0, 8.0)
     )
-    logistic_gammas = (1.0, 4.0, 8.0) if not quick else (1.0, 4.0)
 
     specs: list[tuple[SimulationConfig, dict[str, Any], bool, str | None]] = []
-    for mode, gammas in (("hill", hill_gammas), ("logistic", logistic_gammas)):
+    for mode in ("hill", "logistic"):
         for gamma in gammas:
             for cost in cost_grid:
                 cfg = replace(
@@ -890,18 +899,17 @@ def run_exp8_hysteresis(
     *,
     quick: bool = False,
 ) -> pd.DataFrame:
-    """Test hysteresis branches (e0=0.90 vs 0.10) across gamma and Hill vs. logistic."""
+    """Test hysteresis branches (e0=0.90 vs 0.10) across slope-matched gamma for Hill vs. logistic."""
     base = get_scenario_config("conformity_dissent")
     cost_grid = (0.0, 1.0, 2.0, 3.0, 4.0) if not quick else (0.0, 2.0, 4.0)
-    hill_gammas = (
+    gammas = (
         (1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0)
         if not quick
         else (1.0, 2.0, 4.0, 8.0)
     )
-    logistic_gammas = (1.0, 4.0, 8.0) if not quick else (1.0, 4.0)
 
     specs: list[tuple[SimulationConfig, dict[str, Any], bool, str | None]] = []
-    for mode, gammas in (("hill", hill_gammas), ("logistic", logistic_gammas)):
+    for mode in ("hill", "logistic"):
         for gamma in gammas:
             for cost in cost_grid:
                 for branch, e0_mean in (("high", 0.90), ("low", 0.10)):
@@ -1021,7 +1029,7 @@ def run_exp8_robustness_grid(
                 )
             )
 
-        # hill vs logistic salience
+        # hill vs slope-matched logistic salience (including collective transition shock)
         for s_mode in ("hill", "logistic"):
             cfg = replace(base_cfg, norm_salience_mode=s_mode)
             specs.append(
@@ -1041,6 +1049,28 @@ def run_exp8_robustness_grid(
                     None,
                 )
             )
+
+    # Collective transition (institutional_shock) under Hill vs. slope-matched Logistic
+    shock_base = get_scenario_config("institutional_shock")
+    for s_mode in ("hill", "logistic"):
+        cfg = replace(shock_base, norm_salience_mode=s_mode)
+        specs.append(
+            (
+                cfg,
+                {
+                    "robustness_axis": "norm_salience_mode",
+                    "context": "transition_institutional_shock",
+                    "network_type": cfg.network_type,
+                    "n_agents": cfg.n_agents,
+                    "influence_regime": "uniform",
+                    "influence_aggregation": cfg.influence_aggregation,
+                    "belief_update_mode": cfg.belief_update_mode,
+                    "norm_salience_mode": s_mode,
+                },
+                False,
+                None,
+            )
+        )
 
     finals, _ = _run_tasks(_build_tasks(specs, seeds), max_workers=max_workers, executor=executor)
     return pd.DataFrame(finals)
@@ -1082,10 +1112,10 @@ def _run_suite(
     output_path = Path(output_dir)
     output_path.mkdir(parents=True, exist_ok=True)
 
-    n_core = 5 if quick else 20
-    n_heavy = 5 if quick else 15
+    n_core = 5 if quick else 100
+    n_high_power = 5 if quick else 200
     seeds_core = list(range(100, 100 + n_core))
-    seeds_heavy = list(range(100, 100 + n_heavy))
+    seeds_high_power = list(range(100, 100 + n_high_power))
 
     workers = max(1, int(max_workers if max_workers is not None else min(16, os.cpu_count() or 1)))
     ctx_mgr = (
@@ -1103,15 +1133,15 @@ def _run_suite(
         em_df, em_ts_df = _timed("Family A", run_family_a_emergence, seeds_core, executor=pool, quick=quick)
         pers_df, pers_ts_df = _timed("Family B", run_family_b_persistence, seeds_core, executor=pool, quick=quick)
         trans_df, trans_ts_df = _timed("Family C", run_family_c_transitions, seeds_core, executor=pool)
-        exp1_df = _timed("Exp 1", run_exp1_equal_vs_heterogeneous, seeds_core, executor=pool, quick=quick)
+        exp1_df = _timed("Exp 1 (200 seeds)", run_exp1_equal_vs_heterogeneous, seeds_high_power, executor=pool, quick=quick)
         exp2_df = _timed("Exp 2", run_exp2_age_vs_expertise, seeds_core, executor=pool, quick=quick)
         exp3_df = _timed("Exp 3", run_exp3_trust_relationship_weakties, seeds_core, executor=pool)
         exp4_df = _timed("Exp 4", run_exp4_info_vs_social, seeds_core, executor=pool)
-        exp7_df = _timed("Exp 7", run_exp7_factorial_interactions, seeds_heavy, executor=pool, quick=quick)
-        exp8_gamma_df = _timed("Exp 8 gamma", run_exp8_gamma_nonlinearity, seeds_heavy, executor=pool, quick=quick)
-        exp8_hyst_df = _timed("Exp 8 hyst", run_exp8_hysteresis, seeds_heavy, executor=pool, quick=quick)
-        exp8_rob_df = _timed("Exp 8 rob", run_exp8_robustness_grid, seeds_heavy, executor=pool, quick=quick)
-        exp8_thresh_df = _timed("Exp 8 thresh", run_exp8_threshold_sensitivity, seeds_heavy, executor=pool)
+        exp7_df = _timed("Exp 7", run_exp7_factorial_interactions, seeds_core, executor=pool, quick=quick)
+        exp8_gamma_df = _timed("Exp 8 gamma", run_exp8_gamma_nonlinearity, seeds_core, executor=pool, quick=quick)
+        exp8_hyst_df = _timed("Exp 8 hyst", run_exp8_hysteresis, seeds_core, executor=pool, quick=quick)
+        exp8_rob_df = _timed("Exp 8 rob", run_exp8_robustness_grid, seeds_core, executor=pool, quick=quick)
+        exp8_thresh_df = _timed("Exp 8 thresh", run_exp8_threshold_sensitivity, seeds_core, executor=pool)
 
     outputs: dict[str, pd.DataFrame] = {
         "exp5_emergence": em_df,
@@ -1149,7 +1179,7 @@ def run_full_suite(
     output_dir: Path,
     max_workers: int | None = None,
 ) -> dict[str, pd.DataFrame]:
-    """Run the full controlled experimental programme (20/15 seeds)."""
+    """Run the full controlled experimental programme (100/200 matched seeds)."""
     return _run_suite(output_dir, quick=False, max_workers=max_workers)
 
 

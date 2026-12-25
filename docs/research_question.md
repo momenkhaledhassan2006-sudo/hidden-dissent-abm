@@ -15,12 +15,12 @@ Standard computational models of opinion dynamics typically assume that an agent
 ## 2. Overarching Question and Three Connected Research Questions
 
 **Overarching Question:**  
-*Under strict non-observability of private beliefs, how do source attributes (topic-specific experience, age), directed interpersonal relationships (trust, tie strength), network position, and decoupled information reliability interact to govern when private beliefs and public expressions diverge, persist, or shift?*
+*Under strict non-observability of private beliefs, how do synthetic source attributes (`topic_experience_score`, `age_percentile`), directed interpersonal trust, symmetric relationship strength, network position, and decoupled information reliability interact to govern when private beliefs and public expressions diverge, persist, or shift?*
 
 This overarching question is investigated through three connected sub-questions implemented within a single model (`HiddenDissentModel`):
 
 1. **RQ1 (Epistemic vs. Normative Influence Heterogeneity):**  
-   How do differences in age, topic-specific experience, structural centrality, directed trust, and relationship strength differentially weight *epistemic* influence (private belief revision) versus *normative* influence (public conformity pressure), and when does this heterogeneity change belief convergence, public expression concentration, or hidden dissent relative to an equal-influence baseline?
+   How do differences in synthetic `age_percentile`, `topic_experience_score`, structural centrality, directed trust, and symmetric relationship strength differentially weight *epistemic* influence (private belief revision) versus *normative* influence (public conformity pressure), and when does this heterogeneity change belief convergence, estimation error, public expression concentration, or hidden dissent relative to an equal-influence baseline?
 
 2. **RQ2 (Decoupled Information Diffusion, Trust, and Weak Ties):**  
    When information accuracy, source credibility, receiver trust, and tie-dependent transmission probability are separated, under what network and trust conditions do accurate signals fail to persuade untrusting receivers, and when do weak ties carry non-redundant information across segregated communities?
@@ -29,6 +29,8 @@ This overarching question is investigated through three connected sub-questions 
    Under what conditions (if any) can unequal influence, asymmetric information, and conformity costs *generate* hidden dissent from initially aligned states ($e_i(0) = b_i(0)$), versus merely *sustaining* pre-existing falsification until dissent costs, information access, community bridges, or influence distributions change?
 
 A core design constraint across all three questions is **strict non-observability of private beliefs**: no agent $j \neq i$, no bounded-confidence filter, no signal-acceptance rule, and no network rewiring rule may read another agent's private belief $b_j(t)$. Agents observe only neighbors' public expressions $e_j(t)$ and transmitted information packets.
+
+**Interpretation of Private Beliefs:** In scenarios where external signals about `true_state` ($v_{\text{true}} \in [0, 1]$) are active (`signal_rate > 0, info_weight > 0`), private beliefs $b_i(t)$ represent continuous **estimates of an underlying objective state**, and estimation accuracy is evaluated using `belief_mae` and `belief_rmse` against $v_{\text{true}}$. In pure-social scenarios without external evidence (`signal_rate = 0` or `info_weight = 0`, such as `social_influence` and `conformity_dissent`), $v_{\text{true}}$ is inactive and private beliefs represent **subjective attitudes** rather than estimates of an external reference.
 
 ---
 

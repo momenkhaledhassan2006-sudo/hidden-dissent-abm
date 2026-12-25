@@ -28,17 +28,20 @@ This document states the structural, mathematical, and empirical limitations of 
 
 ## 2. Sensitivity to Mathematical Functional Forms
 
-1. **Dependence of bistability and hysteresis on $g_\gamma(m)$:**  
-   Hysteresis and sudden tipping transitions are driven by the steepness of the norm-salience map $g_\gamma(m)$ around $m = 0.5$ relative to $(1 + c)/c$. Under `"hill"` salience, $\gamma = 1$ eliminates bistability completely (`hysteresis_area = 0.0000`), while $\gamma = 4$ creates strong lock-in (`hysteresis_area = 1.9883`). Crucially, replacing Hill with normalized `"logistic"` ($\kappa_\gamma = 2\gamma$) at the exact same default parameters ($c = 2.5, \gamma = 4.0$) causes the persistent false consensus to collapse completely ($\bar{e}_T = 0.049$ vs. $0.774$). Thus, the existence of tipping depends on an arbitrary slope assumption ($g'(0.5) \gtrsim (1+c)/c$), not on a universal psychological law.
+1. **Dependence of bistability and hysteresis on midpoint slope $\gamma = g'(0.5)$:**  
+   Hysteresis and sudden tipping transitions are driven by the local steepness of the norm-salience map $g_\gamma(m)$ around $m = 0.5$ relative to $(1 + c)/c$. At $\gamma = 1$, both Hill and slope-matched logistic reduce to $g_1(m) = m$ and eliminate bistability (`hysteresis_area = 0.0001`). Once matched on midpoint slope $g'(0.5) = \gamma$ via $\kappa^*(\gamma)$, Hill and boundary-normalised logistic produce closely matched hysteresis areas (`2.0266` vs. `1.9792` at $\gamma = 4.0$) and collective transitions (`v_max = 0.235` vs. `0.234`). Nevertheless, $\gamma$ itself remains a stylized tuning parameter rather than an empirically measured psychological constant.
 
 2. **Non-observability of emergence under aligned initialization:**  
-   When $e_i(0) = b_i(0)$ and counter-evidence around $v_{\text{true}} = 0.15$ is active, population-wide pluralistic ignorance ($H_T$) remains near zero ($0.000$–$0.013$). Large-scale hidden dissent in this model requires pre-existing divergence ($\bar{e}_0 \neq \bar{b}_0$) or noise-driven symmetry breaking without counter-evidence.
+   When $e_i(0) = b_i(0)$ and counter-evidence around $v_{\text{true}} = 0.15$ is active, population-wide pluralistic ignorance ($H_T$) remains small ($0.000$–$0.056$). Large-scale hidden dissent in this model requires pre-existing divergence ($\bar{e}_0 \neq \bar{b}_0$) or noise-driven symmetry breaking without counter-evidence.
 
 3. **Threshold sensitivity of `hidden_dissent_fraction`:**  
-   Defining hidden dissent relative to $\tau = 0.50$ makes the count sensitive to where beliefs cluster relative to $0.50$. In `conformity_dissent`, shifting $\tau$ across $\{0.35, 0.50, 0.65\}$ moves `hidden_dissent_fraction` from `0.595` to `0.810` to `0.974` even though the underlying distribution of $(b_i, e_i)$ is unchanged. Reporting continuous `mean_falsification_gap` alongside threshold sweeps mitigates—but does not eliminate—this boundary dependence.
+   Defining hidden dissent relative to $\tau = 0.50$ makes the count sensitive to where beliefs cluster relative to $0.50$. In `conformity_dissent`, shifting $\tau$ across $\{0.35, 0.50, 0.65\}$ moves `hidden_dissent_fraction` from `0.604` to `0.814` to `0.978` even though the underlying distribution of $(b_i, e_i)$ is unchanged. Reporting continuous `mean_falsification_gap` alongside threshold sweeps mitigates—but does not eliminate—this boundary dependence.
 
-4. **Small macro effect of softmax influence weights in mixed graphs:**  
-   Although `heterogeneous` softmax weights concentrate outgoing influence strongly (Epistemic Gini `0.246` vs. `0.090`), Experiment 7 shows that all main effects and two-way interactions of $(\beta_T, \beta_X, \beta_A, \beta_R) \in \{0, 1.5\}^4$ shift population-mean outcomes by less than $0.015$ in `persistence_combined` (and $\le 0.038$ in `emergence_polarized`). Heterogeneous node weights matter mainly when paired with trust-gated evidence weighting ($\omega_T > 0$) or structural bottlenecks (such as weak bridges between segregated SBM communities).
+4. **Small macro effect of softmax influence weights across network topologies:**  
+   Although `heterogeneous` softmax weights concentrate outgoing influence strongly (Epistemic Gini `0.249` vs. `0.093`, 200 matched seeds), Experiment 7 (100 seeds across WS, BA, and SBM) shows that `age_percentile` and `relationship_strength` weights have negligible independent or interaction effects ($|\text{eff}| \le 0.0024$), and `trust`/`topic_experience_score` weights shift $G_T$ by $\le 0.0051$. Heterogeneous node weights matter mainly when paired with trust-gated evidence weighting ($\omega_T > 0$) or structural bottlenecks (weak bridges between segregated SBM communities).
+
+5. **Symmetric tie strength ($R_{ij} = R_{ji}$) and synthetic attributes:**  
+   Relationship strength is modelled as a symmetric dyadic property (Granovetter, 1973) while trust $T_{ij}$ is directed and asymmetric (Mayer et al., 1995). In settings with strongly one-sided emotional attachment, asymmetric $R_{ij}$ could behave differently. Likewise, `age_percentile` and `topic_experience_score` are synthetic normalised variables on $(0, 1)$, not empirical demographic measurements.
 
 ---
 

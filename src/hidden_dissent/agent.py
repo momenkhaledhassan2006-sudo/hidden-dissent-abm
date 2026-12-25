@@ -31,9 +31,9 @@ def _expit(z: float) -> float:
     return ez / (1.0 + ez)
 
 
-def compute_age_effect(age: float, mode: str) -> float:
-    """Evaluate age transformation ``f(A_j)`` for a given ``age_effect_mode``."""
-    a = float(age)
+def compute_age_effect(age_percentile: float, mode: str) -> float:
+    """Evaluate synthetic age-percentile transformation ``f(A_j)`` for ``age_effect_mode``."""
+    a = float(age_percentile)
     if mode == "zero":
         return 0.0
     if mode == "positive":
@@ -65,8 +65,8 @@ def compute_directed_potentials(
         r_ij = 0.5
 
     mode = age_effect_mode if age_effect_mode is not None else config.age_effect_mode
-    f_age = compute_age_effect(float(neighbor.age), mode)
-    x_j = float(neighbor.experience)
+    f_age = compute_age_effect(float(neighbor.age_percentile), mode)
+    x_j = float(neighbor.topic_experience_score)
     c_j = float(neighbor.centrality)
     w_base = float(neighbor.influence_weight)
 
@@ -114,8 +114,8 @@ class OpinionAgent(mesa.discrete_space.CellAgent):
         influence_weight: float,
         stubbornness: float,
         block: int = 0,
-        age: float = 0.5,
-        experience: float = 0.5,
+        age_percentile: float = 0.5,
+        topic_experience_score: float = 0.5,
         centrality: float = 0.0,
         susceptibility: float = 1.0,
     ) -> None:
@@ -128,8 +128,8 @@ class OpinionAgent(mesa.discrete_space.CellAgent):
         self.influence_weight: float = float(influence_weight)
         self.stubbornness: float = float(stubbornness)
         self.block: int = int(block)
-        self.age: float = float(age)
-        self.experience: float = float(experience)
+        self.age_percentile: float = float(age_percentile)
+        self.topic_experience_score: float = float(topic_experience_score)
         self.centrality: float = float(centrality)
         self.susceptibility: float = float(susceptibility)
         self.received_signals: list[tuple[float, float]] = []

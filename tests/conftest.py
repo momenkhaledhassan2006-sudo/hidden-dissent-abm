@@ -28,6 +28,8 @@ def build_custom_graph_model(
     stubbornness: Mapping[int, float] | None = None,
     ages: Mapping[int, float] | None = None,
     experiences: Mapping[int, float] | None = None,
+    age_percentiles: Mapping[int, float] | None = None,
+    topic_experience_scores: Mapping[int, float] | None = None,
     centralities: Mapping[int, float] | None = None,
     susceptibilities: Mapping[int, float] | None = None,
     trusts: Mapping[tuple[int, int], float] | None = None,
@@ -114,10 +116,16 @@ def build_custom_graph_model(
             agent.dissent_cost = float(dissent_costs[node_id])
         if stubbornness is not None and node_id in stubbornness:
             agent.stubbornness = float(stubbornness[node_id])
-        if ages is not None and node_id in ages:
-            agent.age = float(ages[node_id])
-        if experiences is not None and node_id in experiences:
-            agent.experience = float(experiences[node_id])
+        age_map = age_percentiles if age_percentiles is not None else ages
+        exp_map = (
+            topic_experience_scores
+            if topic_experience_scores is not None
+            else experiences
+        )
+        if age_map is not None and node_id in age_map:
+            agent.age_percentile = float(age_map[node_id])
+        if exp_map is not None and node_id in exp_map:
+            agent.topic_experience_score = float(exp_map[node_id])
         if susceptibilities is not None and node_id in susceptibilities:
             agent.susceptibility = float(susceptibilities[node_id])
         if received_signals is not None and node_id in received_signals:
@@ -134,8 +142,8 @@ def build_custom_graph_model(
             "public_expression": "public_expression",
             "dissent_cost": "dissent_cost",
             "influence_weight": "influence_weight",
-            "age": "age",
-            "experience": "experience",
+            "age_percentile": "age_percentile",
+            "topic_experience_score": "topic_experience_score",
             "centrality": "centrality",
             "susceptibility": "susceptibility",
         }

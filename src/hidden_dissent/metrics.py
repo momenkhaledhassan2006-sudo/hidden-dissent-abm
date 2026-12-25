@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
+from functools import lru_cache
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -22,30 +23,68 @@ def _expit(z: float) -> float:
     return ez / (1.0 + ez)
 
 
+@lru_cache(maxsize=256)
+def slope_matched_logistic_kappa(gamma: float) -> float:
+    """Return logistic steepness ``kappa*(gamma)`` matching Hill midpoint slope ``g'(0.5) = gamma``.
+
+    For the boundary-normalised logistic curve
+    ``g_Log(m) = (sigma(kappa*(m - 0.5)) - sigma(-0.5*kappa)) / (sigma(0.5*kappa) - sigma(-0.5*kappa))``,
+    the derivative at ``m = 0.5`` is ``(kappa / 4) / tanh(kappa / 4)``.
+    Setting this equal to the Hill midpoint derivative ``gamma`` gives a unique
+    solution ``u* = kappa* / 4`` for every ``gamma > 1.0``, with ``kappa* -> 0+``
+    (exact linear limit ``g(m) = m``) as ``gamma -> 1.0+``.
+    """
+    g = float(gamma)
+    if g <= 1.0:
+        return 0.0
+    if g >= 20.0:
+        # tanh(u) == 1.0 in IEEE-754 float64 for u >= 20, so u* == gamma
+        return 4.0 * g
+    lo = 0.0
+    hi = g
+    for _ in range(64):
+        mid = 0.5 * (lo + hi)
+        slope = mid / math.tanh(mid) if mid > 1e-12 else 1.0
+        if slope < g:
+            lo = mid
+        else:
+            hi = mid
+    return 4.0 * 0.5 * (lo + hi)
+
+
 def norm_salience(m: float, gamma: float, mode: str = "hill") -> float:
-    """Nonlinear norm-salience map ``g_gamma(m)`` mapping ``[0, 1] -> [0, 1]``."""
+    """Nonlinear norm-salience map ``g_gamma(m)`` mapping ``[0, 1] -> [0, 1]``.
+
+    Both ``"hill"`` and ``"logistic"`` preserve ``g(0) = 0``, ``g(0.5) = 0.5``,
+    ``g(1) = 1``, odd symmetry ``g(1 - m) = 1 - g(m)``, exact linear limit
+    ``g_1(m) = m``, and matched midpoint slope ``g'(0.5) = gamma``.
+    """
     if m <= 0.0:
         return 0.0
     if m >= 1.0:
         return 1.0
 
-    if mode == "hill":
-        if gamma == 1.0:
+    g = float(gamma)
+    if g <= 1.0:
+        if mode in ("hill", "logistic"):
             return float(m)
-        m_gamma = float(m) ** float(gamma)
-        om_gamma = float(1.0 - m) ** float(gamma)
+        raise ValueError(f"Unknown norm_salience mode: {mode!r}")
+
+    if mode == "hill":
+        m_gamma = float(m) ** g
+        om_gamma = float(1.0 - m) ** g
         denom = m_gamma + om_gamma
         if denom <= 0.0:
             return 1.0 if m >= 0.5 else 0.0
         return float(m_gamma / denom)
 
     if mode == "logistic":
-        kappa = 2.0 * float(gamma)
+        kappa = slope_matched_logistic_kappa(g)
         low = _expit(-0.5 * kappa)
         high = _expit(0.5 * kappa)
         denom = high - low
         if denom <= 0.0:
-            return 0.5
+            return float(m)
         val = (_expit(kappa * (float(m) - 0.5)) - low) / denom
         return float(min(1.0, max(0.0, val)))
 
@@ -85,6 +124,8 @@ def compute_model_metrics(model: HiddenDissentModel) -> dict[str, float]:
             "directional_agreement": 1.0,
             "hidden_dissent_fraction": 0.0,
             "mean_belief_shift": 0.0,
+            "belief_mae": 0.0,
+            "belief_rmse": 0.0,
             "community_belief_gap": 0.0,
             "signal_transfer_count": float(len(model.last_signal_transfers)),
             "signal_exposure_fraction": 0.0,
@@ -120,6 +161,9 @@ def compute_model_metrics(model: HiddenDissentModel) -> dict[str, float]:
     dir_agreement = float(np.mean(b_signs == e_signs))
     hidden_dissent = compute_hidden_dissent_at_threshold(beliefs, expressions, 0.50)
     mean_shift = float(np.mean(np.abs(beliefs - initial_beliefs)))
+    ref_errors = beliefs - float(model.config.true_state)
+    belief_mae = float(np.mean(np.abs(ref_errors)))
+    belief_rmse = float(np.sqrt(np.mean(ref_errors**2)))
 
     blk0 = beliefs[blocks == 0]
     blk1 = beliefs[blocks == 1]
@@ -144,6 +188,8 @@ def compute_model_metrics(model: HiddenDissentModel) -> dict[str, float]:
         "directional_agreement": dir_agreement,
         "hidden_dissent_fraction": hidden_dissent,
         "mean_belief_shift": mean_shift,
+        "belief_mae": belief_mae,
+        "belief_rmse": belief_rmse,
         "community_belief_gap": comm_gap,
         "signal_transfer_count": float(len(model.last_signal_transfers)),
         "signal_exposure_fraction": exposure,
@@ -205,6 +251,7 @@ def cascade_jump_stats(series: Sequence[float]) -> dict[str, float]:
 
 
 __all__ = [
+    "slope_matched_logistic_kappa",
     "norm_salience",
     "compute_hidden_dissent_at_threshold",
     "compute_model_metrics",

@@ -81,12 +81,12 @@ Every symbol used in the mathematical specification is defined below before it a
 | $e_i(t)$ | `agent.public_expression` | Observable public expression of agent $i$ at step $t$ | $[0, 1]$ |
 | $c_i(t)$ | `agent.dissent_cost` | Individual conformity / dissent cost weight | $[0, \infty)$ |
 | $w_j^{\text{base}}$ | `agent.influence_weight` | Baseline exogenous node weight (`uniform`, `degree`, `lognormal`) | $(0, \infty)$ |
-| $A_j$ | `agent.age` | Synthetic normalised age of source $j$ | $[0, 1]$ |
-| $X_j$ | `agent.experience` | Topic-specific relevant experience of source $j$ | $[0, 1]$ |
+| $A_j$ | `agent.age_percentile` | Synthetic normalised age percentile of source $j$ (not an empirical demographic measurement) | $[0, 1]$ |
+| $X_j$ | `agent.topic_experience_score` | Synthetic normalised topic-experience score of source $j$ | $[0, 1]$ |
 | $C_j$ | `agent.centrality` | Normalised degree centrality $\deg(j)/\max_k \deg(k)$ | $[0, 1]$ |
 | $\chi_i$ | `agent.susceptibility` | Receiver $i$'s epistemic susceptibility multiplier | $[0, 3]$ (default $1.0$) |
-| $T_{ij}$ | `rel_graph[j][i]["trust"]` | Directed trust of receiver $i$ in source $j$ | $[0, 1]$ |
-| $R_{ij}$ | `rel_graph[j][i]["relationship_strength"]` | Relationship / tie strength between $i$ and $j$ | $[0, 1]$ |
+| $T_{ij}$ | `rel_graph[j][i]["trust"]` | Directed trust of receiver $i$ in source $j$ ($T_{ij} \neq T_{ji}$ in general) | $[0, 1]$ |
+| $R_{ij}$ | `rel_graph[j][i]["relationship_strength"]` | Symmetric dyadic tie strength between $i$ and $j$ ($R_{ij} = R_{ji}$) | $[0, 1]$ |
 
 ### 2.3 Model Parameters
 | Symbol | Config Field (`SimulationConfig`) | Meaning | Default |
@@ -125,6 +125,7 @@ Every symbol used in the mathematical specification is defined below before it a
 | $\bar{r}_i(t), \bar{s}_i(t), w_{\text{info}, i}(t)$ | Peak acceptance weight, weighted mean signal, and final evidence weight |
 | $g_\gamma(m)$ | Nonlinear norm-salience curve (Hill or logistic) |
 | $\bar{b}(t), \bar{e}(t), G_t, H_t$ | Mean private belief, mean public expression, mean falsification gap, hidden dissent fraction |
+| $\mathrm{MAE}_t, \mathrm{RMSE}_t$ | Belief estimation error against $v_{\text{true}}$ (applicable when external signals are active) |
 
 ---
 
@@ -134,12 +135,12 @@ Every core equation below is presented using the same nine-part structure: plain
 
 ---
 
-### Equation 1: Age Transformation $f(A_j)$
+### Equation 1: Synthetic Age-Percentile Transformation $f(A_j)$
 
-1. **Plain-English idea:** Before age affects how influential a speaker is, we pass the speaker's normalised age $A_j \in [0, 1]$ through a shape function $f(A_j)$. Depending on the experiment, age can have no effect, help older speakers, help younger speakers, or peak in middle age.
+1. **Plain-English idea:** Before the synthetic normalised `age_percentile` characteristic $A_j \in [0, 1]$ affects how influential a speaker is, we pass it through a shape function $f(A_j)$. Depending on the experiment, `age_percentile` can have no effect, favour higher values, favour lower values, or peak in the middle.
 2. **Symbols:**
-   - $A_j \in [0, 1]$: normalised age of source agent $j$ ($0$ = youngest, $1$ = oldest; interpretable as $18 + 62 A_j$ years).
-   - $f(A_j)$: transformed age score passed into influence potential calculations.
+   - $A_j \in [0, 1]$: synthetic normalised `age_percentile` of source agent $j$ (not an actual demographic measurement in years).
+   - $f(A_j)$: transformed score passed into influence potential calculations.
    $$f(A_j) = \begin{cases} 0 & \text{if } \texttt{age\_effect\_mode} = \text{"zero"}, \\ A_j & \text{if } \texttt{age\_effect\_mode} = \text{"positive"}, \\ -A_j & \text{if } \texttt{age\_effect\_mode} = \text{"negative"}, \\ 4 A_j (1 - A_j) & \text{if } \texttt{age\_effect\_mode} = \text{"inverted\_u"}. \end{cases}$$
 3. **Why it exists:** Research should test whether age authority helps, hurts, peaks mid-career, or does nothing—rather than hardcoding that older people are always more persuasive.
 4. **Numerical example:** Take a middle-aged speaker with $A_j = 0.50$ and an older speaker with $A_j = 0.90$ under `"inverted_u"`.
@@ -276,26 +277,35 @@ Every core equation below is presented using the same nine-part structure: plain
 
 ---
 
-### Equation 7: Nonlinear Norm Salience $g_\gamma(m)$ (Hill and Logistic Modes)
+### Equation 7: Slope-Matched Nonlinear Norm Salience $g_\gamma(m)$ (Hill and Logistic Modes)
 
-1. **Plain-English idea:** People rarely respond linearly to how common a public opinion is: if only 15% of peers endorse a view, it feels marginal; if 85% endorse it, it feels like an overwhelming social norm. $g_\gamma(m)$ bends the average neighbor expression $m \in [0, 1]$ into an S-curve between $0$ and $1$.
-2. **Symbols:**
+1. **Plain-English idea:** People rarely respond linearly to how common a public opinion is: if only 15% of peers endorse a view, it feels marginal; if 85% endorse it, it feels like an overwhelming social norm. $g_\gamma(m)$ bends the average neighbor expression $m \in [0, 1]$ into an S-curve between $0$ and $1$. To compare two alternative S-curves fairly without confounding functional form with steepness, both `"hill"` and `"logistic"` are **mathematically slope-matched** at the midpoint $m = 0.5$ so that $g_\gamma'(0.5) = \gamma$ for all $\gamma \ge 1.0$, while preserving identical boundary values $g_\gamma(0) = 0$, $g_\gamma(1) = 1$, odd symmetry $g_\gamma(1-m) = 1 - g_\gamma(m)$, and exact linearity $g_1(m) = m$ at $\gamma = 1.0$.
+2. **Symbols and Exact Slope-Matching Derivation:**
    - $m = \bar{e}_i^{\text{norm}}(t) \in [0, 1]$: normative weighted average of neighbors' public expressions.
-   - $\gamma \ge 1.0$: nonlinearity steepness parameter (`norm_nonlinearity`).
+   - $\gamma \ge 1.0$: matched midpoint slope parameter (`norm_nonlinearity`), equal to $g_\gamma'(0.5)$.
    - **Hill mode (`norm_salience_mode="hill"`, default):**
-     $$g_\gamma^{\text{Hill}}(m) = \frac{m^\gamma}{m^\gamma + (1 - m)^\gamma}, \qquad \text{with } g_1^{\text{Hill}}(m) = m.$$
-   - **Normalised logistic mode (`norm_salience_mode="logistic"`, robustness check):**
-     $$g_\gamma^{\text{Log}}(m) = \frac{\sigma(\kappa(m - 0.5)) - \sigma(-0.5\kappa)}{\sigma(0.5\kappa) - \sigma(-0.5\kappa)}, \qquad \kappa = 2\gamma.$$
-3. **Why it exists:** Captures threshold-like social reinforcement (as in Granovetter and Kuran) where majority consensus feels disproportionally compelling while minority opinions are muted. Testing both Hill and logistic curves checks whether tipping points are genuine or artifacts of the Hill formula.
-4. **Numerical example:** Evaluate $g_\gamma(0.75)$ at $\gamma = 4.0$ for Hill vs. logistic ($\kappa = 8.0$).
+     $$g_\gamma^{\text{Hill}}(m) = \frac{m^\gamma}{m^\gamma + (1 - m)^\gamma}, \qquad g_1^{\text{Hill}}(m) = m.$$
+     Differentiating gives
+     $$\frac{d}{dm} g_\gamma^{\text{Hill}}(m) = \frac{\gamma\, m^{\gamma - 1}(1 - m)^{\gamma - 1}}{\big(m^\gamma + (1 - m)^\gamma\big)^2} \implies \left.\frac{d}{dm} g_\gamma^{\text{Hill}}(m)\right|_{m=0.5} = \gamma.$$
+   - **Slope-matched boundary-normalised logistic mode (`norm_salience_mode="logistic"`):**
+     $$g_\gamma^{\text{Log}}(m) = \begin{cases} m & \text{if } \gamma = 1.0, \\ \dfrac{\sigma(\kappa^*(\gamma)(m - 0.5)) - \sigma(-0.5\kappa^*(\gamma))}{\sigma(0.5\kappa^*(\gamma)) - \sigma(-0.5\kappa^*(\gamma))} & \text{if } \gamma > 1.0. \end{cases}$$
+     Using $\sigma'(0) = \tfrac{1}{4}$ and $\sigma(0.5\kappa) - \sigma(-0.5\kappa) = \tanh(\kappa/4)$, the midpoint derivative is
+     $$\left.\frac{d}{dm} g^{\text{Log}}_\kappa(m)\right|_{m=0.5} = \frac{\kappa / 4}{\tanh(\kappa / 4)}.$$
+     Matching $g_\gamma^{\text{Log}'}(0.5) = g_\gamma^{\text{Hill}'}(0.5) = \gamma$ yields the unique matching parameter $\kappa^*(\gamma) = 4u^*$ solving $u^* / \tanh(u^*) = \gamma$ (with $\kappa^*(1.0) \to 0^+$, recovering $g_1^{\text{Log}}(m) = m$):
+     | $\gamma = g'(0.5)$ | $1.0$ | $1.5$ | $2.0$ | $3.0$ | $4.0$ | $6.0$ | $8.0$ |
+     |---|---:|---:|---:|---:|---:|---:|---:|
+     | $\kappa^*(\gamma)$ | $0$ (linear) | $5.5380$ | $7.6601$ | $11.9389$ | $15.9893$ | $23.9997$ | $32.0000$ |
+     *(Note: an earlier version used $\kappa = 2\gamma$, which gave only half the midpoint slope at $\gamma=4$ and therefore confounded steepness with functional form.)*
+3. **Why it exists:** Captures threshold-like social reinforcement (Granovetter, 1978; Kuran, 1995) while allowing a rigorously controlled test of whether hysteresis and collective transitions depend on the Hill algebraic form or only on the local slope $\gamma$ around $0.5$.
+4. **Numerical example:** Evaluate $g_\gamma(0.75)$ at $\gamma = 4.0$ for Hill vs. slope-matched logistic ($\kappa^*(4.0) \approx 15.9893$).
 5. **Step-by-step calculation:**
-   - **Hill:** $0.75^4 = 0.31640625$, $(1 - 0.75)^4 = 0.25^4 = 0.00390625$. Sum $= 0.3203125$. Ratio $= 0.31640625 / 0.3203125 = 81 / 82 \approx 0.9878$.
-   - **Logistic ($\kappa = 8.0$):** $\sigma(-4) = 1/(1 + e^4) \approx 0.017986$, $\sigma(+4) \approx 0.982014$, denominator $= 0.982014 - 0.017986 = 0.964028$. At $m = 0.75$: $\sigma(8(0.25)) = \sigma(2) \approx 0.880797$. Normalised value $= (0.880797 - 0.017986) / 0.964028 \approx 0.8950$.
-   - Notice that at $m = 0.75$, Hill jumps all the way to $0.988$, whereas logistic gives a gentler $0.895$!
-6. **Effect of changing a parameter:** Increasing $\gamma$ makes the S-curve steeper around $0.5$. At $\gamma = 1$, Hill reduces to the exact straight line $g_1(m) = m$ (zero hysteresis), whereas logistic at $\gamma = 1$ ($\kappa = 2$) is already mildly S-shaped.
+   - **Hill:** $0.75^4 = 0.31640625$, $0.25^4 = 0.00390625$. Ratio $= 81 / 82 \approx 0.9878$.
+   - **Slope-matched logistic ($\kappa^* \approx 15.9893$):** $\sigma(-7.99465) \approx 0.000337$, $\sigma(+7.99465) \approx 0.999663$, denominator $\approx 0.999326$. At $m = 0.75$: $\sigma(15.9893 \times 0.25) = \sigma(3.9973) \approx 0.981966$. Normalised value $= (0.981966 - 0.000337) / 0.999326 \approx 0.9823$.
+   - Once slope-matched, the two curves agree closely across $[0, 1]$ ($0.9878$ vs. $0.9823$ at $m = 0.75$), differing mainly in boundary derivatives (Hill has zero slope at $m \in \{0, 1\}$ for $\gamma > 1$, whereas normalised logistic retains small positive endpoint slope).
+6. **Effect of changing a parameter:** Increasing $\gamma$ steepens both S-curves identically at $m = 0.5$. At $\gamma = 1$, both Hill and slope-matched logistic reduce identically to $g_1(m) = m$ (zero hysteresis).
 7. **Assumptions:** Assumes social norms pull symmetrically around $m = 0.5$ and that $\gamma$ is a stylized global steepness parameter rather than a measured psychological constant.
-8. **Alternatives:** Asymmetric threshold curves (inflection point $\neq 0.5$), piecewise-linear thresholds, or logistic mode (already built in).
-9. **Exact code location:** `src/hidden_dissent/metrics.py`, function `norm_salience`, lines `25–52`.
+8. **Alternatives:** Asymmetric threshold curves (inflection point $\neq 0.5$) or piecewise-linear thresholds.
+9. **Exact code location:** `src/hidden_dissent/metrics.py`, functions `slope_matched_logistic_kappa` and `norm_salience`.
 
 ---
 
@@ -336,6 +346,9 @@ Every core equation below is presented using the same nine-part structure: plain
    - **Hidden Dissent Fraction at threshold $\tau$:** With majority direction $m_\tau = \operatorname{sgn}_0(\bar{e} - \tau)$:
      $$H_t(\tau) = \frac{1}{N}\sum_{i=1}^N \mathbb{I}\!\big[\operatorname{sgn}_0(b_i - \tau) \neq m_\tau \;\land\; \operatorname{sgn}_0(e_i - \tau) = m_\tau\big] \qquad (\text{default } \tau = 0.50).$$
    - **Mean Belief Shift & Community Belief Gap:** $\Delta b_t = \frac{1}{N}\sum_{i=1}^N |b_i(t) - b_i(0)|$, and $\Delta_{\text{blk}, t} = |\bar{b}_{\text{blk}=0}(t) - \bar{b}_{\text{blk}=1}(t)|$.
+   - **Belief Estimation Error (`belief_mae`, `belief_rmse`):** When external signals about `true_state` ($v_{\text{true}}$) are active (`signal_rate > 0` and `info_weight > 0`), private beliefs $b_i(t)$ represent estimates of the underlying objective state $v_{\text{true}}$, and accuracy is measured by:
+     $$\mathrm{MAE}_t = \frac{1}{N}\sum_{i=1}^N |b_i(t) - v_{\text{true}}|, \qquad \mathrm{RMSE}_t = \sqrt{\frac{1}{N}\sum_{i=1}^N (b_i(t) - v_{\text{true}})^2}.$$
+     In zero-signal scenarios (`signal_rate = 0` or `info_weight = 0`, such as `social_influence` and `conformity_dissent`), $v_{\text{true}}$ never enters the dynamics, so private beliefs represent subjective attitudes and deviation from `true_state` is not interpreted as estimation error.
    - **Hysteresis Area & Sarle's Bimodality Coefficient:**
      $$\Delta_{\text{hyst}} = \int_{c_{\min}}^{c_{\max}} \left|\bar{e}_{\text{high}}(c) - \bar{e}_{\text{low}}(c)\right| dc, \qquad \mathrm{BC} = \frac{g_1^2 + 1}{g_2 + 3}$$
      where $g_1$ is sample skewness and $g_2$ is excess kurtosis (Pearson $ddof=0$).

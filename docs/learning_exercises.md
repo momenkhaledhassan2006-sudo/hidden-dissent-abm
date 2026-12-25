@@ -147,13 +147,13 @@ model = HiddenDissentModel(
 
 a0, a1, a2 = model._node_to_agent[0], model._node_to_agent[1], model._node_to_agent[2]
 
-# Neighbor 1: high experience, high trust, weak relationship
-a1.experience = 0.95
+# Neighbor 1: high topic_experience_score, high trust, weak relationship
+a1.topic_experience_score = 0.95
 model.relationship_graph[1][0]["trust"] = 0.90
 model.relationship_graph[1][0]["relationship_strength"] = 0.10
 
-# Neighbor 2: low experience, low trust, very close relationship
-a2.experience = 0.10
+# Neighbor 2: low topic_experience_score, low trust, very close relationship
+a2.topic_experience_score = 0.10
 model.relationship_graph[2][0]["trust"] = 0.20
 model.relationship_graph[2][0]["relationship_strength"] = 0.95
 
@@ -234,7 +234,7 @@ summary = summarize_across_seeds(
 print(summary.round(4).to_string(index=False))
 ```
 
-**Hint:** Notice how `summarize_across_seeds` automatically returns `_mean`, `_std`, `_median`, `_iqr`, `_ci95_low`, and `_ci95_high`.
+**Hint:** Notice how `summarize_across_seeds` automatically returns `_mean`, `_std`, `_median`, `_iqr`, `_q05`, `_q95`, `_ci95_low`, and `_ci95_high`.
 
 ---
 

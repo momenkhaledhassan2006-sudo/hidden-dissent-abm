@@ -12,6 +12,7 @@ import pandas as pd
 import pytest
 
 from hidden_dissent.analysis import (
+    compare_matched_conditions,
     compute_factorial_effects,
     compute_hysteresis_summary,
     generate_all_figures,
@@ -115,7 +116,7 @@ def test_quick_experiment_runners_and_analysis_pipeline(tmp_path: Path) -> None:
     assert {"influence_gini_ep", "influence_gini_norm", "first_50pct_exposure_step"}.issubset(
         exp1_df.columns
     )
-    assert {"inexp_older_ep_infl", "exp_younger_ep_infl", "corr_exp_ep_infl"}.issubset(
+    assert {"inexp_older_ep_infl", "exp_younger_ep_infl", "corr_topic_experience_ep_infl"}.issubset(
         exp2_df.columns
     )
     assert set(exp3_df["experiment_part"].unique()) == {"isolation", "weak_ties"}
@@ -142,6 +143,19 @@ def test_quick_experiment_runners_and_analysis_pipeline(tmp_path: Path) -> None:
     )
     assert len(eff_df) == 15  # 2^4 - 1 non-intercept terms
     assert set(eff_df["order"].unique()) == {1, 2, 3, 4}
+
+    matched_df = compare_matched_conditions(
+        exp1_df[exp1_df["signal_seed_mode"] == "random"],
+        condition_col="influence_regime",
+        baseline_val="uniform",
+        compare_val="heterogeneous",
+        metric_cols=["mean_falsification_gap", "belief_mae"],
+        group_cols=["context"],
+    )
+    assert len(matched_df) == 4
+    assert {"mean_diff", "std_diff", "ci95_low", "ci95_high", "cohens_dz", "cohens_d", "p_value"}.issubset(
+        matched_df.columns
+    )
 
     hyst_summary = compute_hysteresis_summary(hyst_df)
     assert not hyst_summary.empty

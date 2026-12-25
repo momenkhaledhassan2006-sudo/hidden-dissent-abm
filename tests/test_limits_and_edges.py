@@ -571,6 +571,81 @@ def test_single_agent_and_zero_signal_edge_cases() -> None:
     assert bimodality_coefficient([0.5, 0.5, 0.5, 0.5, 0.5]) == 0.0
 
 
+def test_identical_agent_limiting_behaviour() -> None:
+    """Identical agents on a regular graph with zero noise remain identical at every step."""
+    graph = nx.cycle_graph(8)
+    cfg = SimulationConfig(
+        n_agents=8,
+        heterogeneous_attributes=False,
+        influence_mode="heterogeneous",
+        beta_age_ep=1.0,
+        beta_experience_ep=1.0,
+        beta_trust_ep=1.0,
+        beta_relationship_norm=1.0,
+        stubbornness=0.25,
+        social_influence=0.40,
+        info_weight=0.0,
+        signal_rate=0.0,
+        dissent_cost=2.5,
+        dissent_cost_std=0.0,
+        norm_nonlinearity=4.0,
+        belief_noise_std=0.0,
+        init_belief_std=0.0,
+        init_expression_std=0.0,
+    )
+    model = build_custom_graph_model(
+        graph,
+        config=cfg,
+        private_beliefs={i: 0.30 for i in range(8)},
+        public_expressions={i: 0.85 for i in range(8)},
+    )
+    for _ in range(15):
+        model.step()
+        beliefs = [a.private_belief for a in model.agents]
+        expressions = [a.public_expression for a in model.agents]
+        assert max(beliefs) - min(beliefs) <= 1e-12
+        assert max(expressions) - min(expressions) <= 1e-12
+        met = compute_model_metrics(model)
+        assert met["private_dispersion"] == pytest.approx(0.0, abs=1e-12)
+        assert met["public_dispersion"] == pytest.approx(0.0, abs=1e-12)
+
+
+@pytest.mark.parametrize(
+    ("network_type", "n_agents", "avg_degree"),
+    [
+        ("erdos_renyi", 1, 4),
+        ("watts_strogatz", 1, 4),
+        ("barabasi_albert", 1, 4),
+        ("homophilic_sbm", 1, 4),
+        ("erdos_renyi", 2, 10),
+        ("watts_strogatz", 2, 10),
+        ("barabasi_albert", 2, 10),
+        ("homophilic_sbm", 2, 10),
+        ("watts_strogatz", 5, 3),
+        ("homophilic_sbm", 3, 2),
+        ("erdos_renyi", 6, 0),
+    ],
+)
+def test_network_and_population_size_edge_cases(
+    network_type: str, n_agents: int, avg_degree: int
+) -> None:
+    """Small N (1, 2, 3), odd WS degree, avg_degree > N-1, and avg_degree=0 run cleanly."""
+    m = HiddenDissentModel(
+        n_agents=n_agents,
+        network_type=network_type,
+        avg_degree=avg_degree,
+        signal_rate=0.5,
+        rng=19,
+    )
+    assert m.graph.number_of_nodes() == n_agents
+    assert m.relationship_graph.number_of_nodes() == n_agents
+    assert m.relationship_graph.number_of_edges() == 2 * m.graph.number_of_edges()
+    for _ in range(3):
+        m.step()
+    met = compute_model_metrics(m)
+    assert all(math.isfinite(v) for v in met.values())
+
+
 @pytest.mark.parametrize(
     "bad_kwargs",
     [

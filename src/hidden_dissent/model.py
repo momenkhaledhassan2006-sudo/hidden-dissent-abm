@@ -36,6 +36,8 @@ MODEL_METRIC_NAMES: tuple[str, ...] = (
     "directional_agreement",
     "hidden_dissent_fraction",
     "mean_belief_shift",
+    "belief_mae",
+    "belief_rmse",
     "community_belief_gap",
     "signal_transfer_count",
     "signal_exposure_fraction",
@@ -335,7 +337,7 @@ class HiddenDissentModel(mesa.Model):
         self._attr_rng: np.random.Generator = np.random.default_rng(
             int(self.rng.integers(0, 2**31 - 1))
         )
-        ages, experiences, susceptibilities = generate_agent_attributes(
+        age_percentiles, topic_experience_scores, susceptibilities = generate_agent_attributes(
             config.n_agents,
             heterogeneous_attributes=config.heterogeneous_attributes,
             age_experience_corr=config.age_experience_corr,
@@ -344,8 +346,8 @@ class HiddenDissentModel(mesa.Model):
         )
         centralities = compute_node_centralities(self.graph)
         for node_id, agent in self._node_to_agent.items():
-            agent.age = ages[node_id]
-            agent.experience = experiences[node_id]
+            agent.age_percentile = age_percentiles[node_id]
+            agent.topic_experience_score = topic_experience_scores[node_id]
             agent.centrality = centralities[node_id]
             agent.susceptibility = susceptibilities[node_id]
 
@@ -360,8 +362,15 @@ class HiddenDissentModel(mesa.Model):
             rng=self._attr_rng,
         )
 
+        self._step_metrics_cache: dict[str, float] | None = None
         model_reporters = {
-            name: (lambda m, metric=name: compute_model_metrics(m)[metric])
+            name: (
+                lambda m, metric=name: (
+                    m._step_metrics_cache[metric]
+                    if getattr(m, "_step_metrics_cache", None) is not None
+                    else compute_model_metrics(m)[metric]
+                )
+            )
             for name in MODEL_METRIC_NAMES
         }
         agent_reporters = (
@@ -371,8 +380,8 @@ class HiddenDissentModel(mesa.Model):
                 "public_expression": "public_expression",
                 "dissent_cost": "dissent_cost",
                 "influence_weight": "influence_weight",
-                "age": "age",
-                "experience": "experience",
+                "age_percentile": "age_percentile",
+                "topic_experience_score": "topic_experience_score",
                 "centrality": "centrality",
                 "susceptibility": "susceptibility",
             }
@@ -383,7 +392,14 @@ class HiddenDissentModel(mesa.Model):
             model_reporters=model_reporters,
             agent_reporters=agent_reporters,
         )
-        self.datacollector.collect(self)
+        self._collect_step_data()
+
+    def _collect_step_data(self) -> None:
+        self._step_metrics_cache = compute_model_metrics(self)
+        try:
+            self.datacollector.collect(self)
+        finally:
+            self._step_metrics_cache = None
 
     def _refresh_centralities(self) -> None:
         centralities = compute_node_centralities(self.graph)
@@ -427,9 +443,13 @@ class HiddenDissentModel(mesa.Model):
         delta_hop = float(self.config.delta_hop)
 
         seed_nodes = self._select_seed_nodes()
+        true_state = float(self.config.true_state)
+        trust_mean_default = float(self.config.trust_mean)
+        rel_adj = self.relationship_graph._adj
         for seed_node in seed_nodes:
             xi = float(self.rng.normal(0.0, noise_std)) if noise_std > 0.0 else 0.0
-            signal_val = float(np.clip(self.config.true_state + xi, 0.0, 1.0))
+            raw_sig = true_state + xi
+            signal_val = 0.0 if raw_sig < 0.0 else (1.0 if raw_sig > 1.0 else raw_sig)
 
             best_weight: dict[int, float] = {seed_node: r_seed}
             seed_packet: dict[int, tuple[float, float]] = {
@@ -443,30 +463,31 @@ class HiddenDissentModel(mesa.Model):
                     curr, hop, r_curr = queue.popleft()
                     if r_curr < best_weight[curr] or hop >= ttl or r_curr <= 0.0:
                         continue
-                    x_curr = float(self._node_to_agent[curr].experience)
+                    x_curr = float(self._node_to_agent[curr].topic_experience_score)
                     kappa_curr = (1.0 - phi_x) * r_seed + phi_x * x_curr
+                    curr_rel = rel_adj.get(curr)
 
                     for nbr in sorted(int(x) for x in self.graph.neighbors(curr)):
                         if nbr == seed_node:
                             continue
-                        has_rel = self.relationship_graph.has_edge(curr, nbr)
-                        edge_data = (
-                            self.relationship_graph[curr][nbr] if has_rel else {}
-                        )
+                        edge_data = curr_rel.get(nbr) if curr_rel is not None else None
                         if (curr, nbr) not in edge_open:
-                            r_ij = float(edge_data.get("relationship_strength", 0.5))
-                            p_edge = float(
-                                np.clip(
-                                    p_tx_base * (1.0 + theta_r * (2.0 * r_ij - 1.0)),
-                                    0.0,
-                                    1.0,
-                                )
+                            r_ij = (
+                                float(edge_data.get("relationship_strength", 0.5))
+                                if edge_data is not None
+                                else 0.5
                             )
+                            raw_p = p_tx_base * (1.0 + theta_r * (2.0 * r_ij - 1.0))
+                            p_edge = 0.0 if raw_p < 0.0 else (1.0 if raw_p > 1.0 else raw_p)
                             edge_open[(curr, nbr)] = bool(self.rng.random() < p_edge)
                         if not edge_open[(curr, nbr)]:
                             continue
 
-                        t_ij = float(edge_data.get("trust", self.config.trust_mean))
+                        t_ij = (
+                            float(edge_data.get("trust", trust_mean_default))
+                            if edge_data is not None
+                            else trust_mean_default
+                        )
                         r_next = (delta_hop ** (hop + 1)) * (
                             (1.0 - omega_t) * kappa_curr + omega_t * t_ij
                         )
@@ -563,9 +584,9 @@ class HiddenDissentModel(mesa.Model):
             sorted_nodes = sorted(self._node_to_agent.keys())
             if len(sorted_nodes) >= 2:
                 perm = self._attr_rng.permutation(len(sorted_nodes))
-                old_exp = [self._node_to_agent[n].experience for n in sorted_nodes]
+                old_exp = [self._node_to_agent[n].topic_experience_score for n in sorted_nodes]
                 for idx, n in enumerate(sorted_nodes):
-                    self._node_to_agent[n].experience = old_exp[int(perm[idx])]
+                    self._node_to_agent[n].topic_experience_score = old_exp[int(perm[idx])]
         else:
             raise ValueError(f"Unknown shock_type: {shock!r}")
 
@@ -580,4 +601,4 @@ class HiddenDissentModel(mesa.Model):
             and self.step_count == self.config.shock_step
         ):
             self._apply_shock()
-        self.datacollector.collect(self)
+        self._collect_step_data()

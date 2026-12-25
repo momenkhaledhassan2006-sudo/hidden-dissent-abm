@@ -1,6 +1,6 @@
 # Empirical Relevance, Candidate Datasets, and Qualitative Benchmarks
 
-*Hidden Dissent, Visible Consensus* is a **stylized theoretical agent-based model**. Its numerical parameters and individual/dyadic attributes ($A_i, X_i, T_{ij}, R_{ij}, \chi_i$) are synthetic. This document evaluates whether publicly accessible datasets can directly calibrate or validate the model, specifies the exact measurements required for a future empirical test, and connects the model qualitatively to published empirical studies without claiming empirical validation.
+*Hidden Dissent, Visible Consensus* is a **stylized theoretical agent-based model**. Its numerical parameters and individual/dyadic attributes (`age_percentile` $A_i$, `topic_experience_score` $X_i$, directed trust $T_{ij}$, symmetric tie strength $R_{ij}$, susceptibility $\chi_i$) are synthetic normalised characteristics, not empirical demographic measurements. This document evaluates whether publicly accessible datasets can directly calibrate or validate the model, specifies the exact measurements required for a future empirical test, and connects the model qualitatively to published empirical studies without claiming empirical validation.
 
 ---
 
@@ -8,7 +8,7 @@
 
 To directly calibrate or validate the core mechanisms of this model, a dataset would need **jointly** measured: (1) individual attitudes/opinions over multiple waves, (2) a distinction between private attitudes and publicly expressed stances, (3) genuine sociocentric (whole-network) ties, (4) directed interpersonal trust distinct from mere contact frequency, (5) age and topic-specific expertise, and (6) information exposure.
 
-The table below evaluates six prominent public datasets against all seven criteria from Part 9 of the project specification.
+The table below evaluates six prominent public datasets against seven empirical suitability criteria.
 
 | Dataset | (1) Information Contained | (2) Genuine Network Relationships? | (3) Trust vs. Mere Contact? | (4) Repeated Opinion Measures? | (5) Age & Expertise Available? | (6) Accessibility & Licensing | (7) Can It Calibrate/Validate This Model? |
 |---|---|---|---|---|---|---|---|

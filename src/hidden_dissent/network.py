@@ -116,7 +116,12 @@ def generate_agent_attributes(
     susceptibility_std: float,
     rng: np.random.Generator,
 ) -> tuple[dict[int, float], dict[int, float], dict[int, float]]:
-    """Generate node-level ``(ages, experiences, susceptibilities)`` using Gaussian copula."""
+    """Generate synthetic normalised ``(age_percentiles, topic_experience_scores, susceptibilities)``.
+
+    Both ``age_percentile`` and ``topic_experience_score`` are synthetic normalised
+    characteristics on ``(0, 1)`` generated via a Gaussian copula with controllable
+    correlation ``age_experience_corr``—not empirical demographic measurements.
+    """
     nodes = list(range(n_agents))
     if not heterogeneous_attributes:
         return (
@@ -128,16 +133,16 @@ def generate_agent_attributes(
     rho = float(np.clip(age_experience_corr, -1.0, 1.0))
     ortho = math.sqrt(max(0.0, 1.0 - rho * rho))
 
-    ages: dict[int, float] = {}
-    experiences: dict[int, float] = {}
+    age_percentiles: dict[int, float] = {}
+    topic_experience_scores: dict[int, float] = {}
     susceptibilities: dict[int, float] = {}
 
     for i in nodes:
         z1 = float(rng.normal(0.0, 1.0))
         z2 = float(rng.normal(0.0, 1.0))
         z_x = rho * z1 + ortho * z2
-        ages[i] = float(_norm_cdf(z1))
-        experiences[i] = float(_norm_cdf(z_x))
+        age_percentiles[i] = float(_norm_cdf(z1))
+        topic_experience_scores[i] = float(_norm_cdf(z_x))
         if susceptibility_std > 0.0:
             susceptibilities[i] = float(
                 np.clip(1.0 + rng.normal(0.0, susceptibility_std), 0.0, 3.0)
@@ -145,7 +150,7 @@ def generate_agent_attributes(
         else:
             susceptibilities[i] = 1.0
 
-    return ages, experiences, susceptibilities
+    return age_percentiles, topic_experience_scores, susceptibilities
 
 
 def _draw_edge_attributes(
@@ -197,8 +202,10 @@ def build_relationship_graph(
     """Build synchronized directed relationship graph storing ``trust`` and ``relationship_strength``.
 
     Directed edge ``(j, i)`` represents source ``j`` -> receiver ``i``:
-    ``trust`` is ``T_{ij}`` (receiver ``i``'s trust in source ``j``) and
-    ``relationship_strength`` is ``R_{ij}``.
+    ``trust`` is ``T_{ij}`` (receiver ``i``'s directional trust in source ``j``,
+    asymmetric in general, ``T_{ij} != T_{ji}``) and ``relationship_strength``
+    is ``R_{ij} = R_{ji}`` (symmetric dyadic tie strength following Granovetter 1973,
+    representing a shared structural/interactional property of tie ``{i, j}``).
     """
     rel = nx.DiGraph()
     for node in sorted(int(n) for n in graph.nodes()):

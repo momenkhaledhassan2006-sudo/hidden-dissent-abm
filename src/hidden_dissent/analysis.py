@@ -22,7 +22,7 @@ def summarize_across_seeds(
     group_cols: list[str],
     metric_cols: list[str],
 ) -> pd.DataFrame:
-    """Compute mean, std, median, IQR, and 95% t-CI across seeds for each group."""
+    """Compute mean, std, median, IQR, 5th/95th percentiles, and 95% t-CI across seeds."""
     if df.empty:
         cols = list(group_cols) + ["n_seeds"]
         for col in metric_cols:
@@ -32,6 +32,8 @@ def summarize_across_seeds(
                     f"{col}_std",
                     f"{col}_median",
                     f"{col}_iqr",
+                    f"{col}_q05",
+                    f"{col}_q95",
                     f"{col}_ci95_low",
                     f"{col}_ci95_high",
                 ]
@@ -63,6 +65,8 @@ def summarize_across_seeds(
                 std_val = np.nan
                 med_val = np.nan
                 iqr_val = np.nan
+                q05_val = np.nan
+                q95_val = np.nan
                 ci_low = np.nan
                 ci_high = np.nan
             elif m == 1:
@@ -70,13 +74,17 @@ def summarize_across_seeds(
                 std_val = 0.0
                 med_val = float(vals[0])
                 iqr_val = 0.0
+                q05_val = float(vals[0])
+                q95_val = float(vals[0])
                 ci_low = float(vals[0])
                 ci_high = float(vals[0])
             else:
                 mean_val = float(np.mean(vals))
                 std_val = float(np.std(vals, ddof=1))
                 med_val = float(np.median(vals))
-                q25, q75 = np.percentile(vals, [25.0, 75.0])
+                q05_val, q25, q75, q95_val = [
+                    float(v) for v in np.percentile(vals, [5.0, 25.0, 75.0, 95.0])
+                ]
                 iqr_val = float(q75 - q25)
                 se = std_val / np.sqrt(float(m))
                 t_crit = float(stats.t.ppf(0.975, df=m - 1))
@@ -88,12 +96,151 @@ def summarize_across_seeds(
             row[f"{col}_std"] = std_val
             row[f"{col}_median"] = med_val
             row[f"{col}_iqr"] = iqr_val
+            row[f"{col}_q05"] = q05_val
+            row[f"{col}_q95"] = q95_val
             row[f"{col}_ci95_low"] = ci_low
             row[f"{col}_ci95_high"] = ci_high
 
         rows.append(row)
 
     return pd.DataFrame(rows)
+
+
+def compare_matched_conditions(
+    df: pd.DataFrame,
+    condition_col: str,
+    baseline_val: object,
+    compare_val: object,
+    metric_cols: list[str],
+    *,
+    seed_col: str = "seed",
+    group_cols: list[str] | None = None,
+) -> pd.DataFrame:
+    """Compute matched-seed paired differences, 95% CIs, effect sizes, and quantiles.
+
+    Pairs rows sharing the same ``seed_col`` (and ``group_cols`` if given) between
+    ``compare_val`` and ``baseline_val`` and reports ``diff = compare - baseline``:
+    mean difference, SD of differences, 95% t-CI, paired Cohen's ``d_z``, pooled
+    Cohen's ``d``, median/IQR/5th/95th percentiles, and two-sided paired t-test p-value.
+    """
+    gcols = list(group_cols) if group_cols else []
+    out_cols = gcols + [
+        "metric",
+        "baseline",
+        "compare",
+        "n_pairs",
+        "baseline_mean",
+        "compare_mean",
+        "mean_diff",
+        "std_diff",
+        "ci95_low",
+        "ci95_high",
+        "cohens_dz",
+        "cohens_d",
+        "median_diff",
+        "iqr_diff",
+        "q05_diff",
+        "q95_diff",
+        "p_value",
+    ]
+    if df.empty:
+        return pd.DataFrame(columns=out_cols)
+
+    sub = df[df[condition_col].isin([baseline_val, compare_val])].copy()
+    if sub.empty:
+        return pd.DataFrame(columns=out_cols)
+
+    groups = sub.groupby(gcols, sort=True, dropna=False) if gcols else [((), sub)]
+    rows: list[dict[str, object]] = []
+    for key, grp in groups:
+        base_df = grp[grp[condition_col] == baseline_val].set_index(seed_col)
+        comp_df = grp[grp[condition_col] == compare_val].set_index(seed_col)
+        common_seeds = base_df.index.intersection(comp_df.index)
+        if len(common_seeds) == 0:
+            continue
+
+        base_df = base_df.loc[common_seeds]
+        comp_df = comp_df.loc[common_seeds]
+
+        key_dict: dict[str, object] = {}
+        if gcols:
+            key_tuple = key if isinstance(key, tuple) else (key,)
+            for col_name, col_val in zip(gcols, key_tuple):
+                key_dict[col_name] = col_val
+
+        for col in metric_cols:
+            if col not in base_df.columns or col not in comp_df.columns:
+                continue
+            b_vals = base_df[col].to_numpy(dtype=float)
+            c_vals = comp_df[col].to_numpy(dtype=float)
+            valid = np.isfinite(b_vals) & np.isfinite(c_vals)
+            b_vals = b_vals[valid]
+            c_vals = c_vals[valid]
+            m = len(b_vals)
+            if m == 0:
+                continue
+
+            diffs = c_vals - b_vals
+            mean_diff = float(np.mean(diffs))
+            base_mean = float(np.mean(b_vals))
+            comp_mean = float(np.mean(c_vals))
+
+            if m == 1:
+                std_diff = 0.0
+                ci_low = mean_diff
+                ci_high = mean_diff
+                cohens_dz = 0.0
+                cohens_d = 0.0
+                med_diff = mean_diff
+                iqr_diff = 0.0
+                q05_diff = mean_diff
+                q95_diff = mean_diff
+                p_val = 1.0
+            else:
+                std_diff = float(np.std(diffs, ddof=1))
+                se = std_diff / np.sqrt(float(m))
+                t_crit = float(stats.t.ppf(0.975, df=m - 1))
+                ci_low = mean_diff - t_crit * se
+                ci_high = mean_diff + t_crit * se
+                cohens_dz = mean_diff / std_diff if std_diff > 1e-12 else 0.0
+                var_b = float(np.var(b_vals, ddof=1))
+                var_c = float(np.var(c_vals, ddof=1))
+                pooled_sd = float(np.sqrt(0.5 * (var_b + var_c)))
+                cohens_d = mean_diff / pooled_sd if pooled_sd > 1e-12 else 0.0
+                q05_diff, q25, med_diff, q75, q95_diff = [
+                    float(v) for v in np.percentile(diffs, [5.0, 25.0, 50.0, 75.0, 95.0])
+                ]
+                iqr_diff = float(q75 - q25)
+                if std_diff <= 1e-12:
+                    p_val = 1.0 if abs(mean_diff) <= 1e-12 else 0.0
+                else:
+                    t_stat = mean_diff / se
+                    p_val = float(2.0 * stats.t.sf(abs(t_stat), df=m - 1))
+
+            rows.append(
+                {
+                    **key_dict,
+                    "metric": col,
+                    "baseline": baseline_val,
+                    "compare": compare_val,
+                    "n_pairs": int(m),
+                    "baseline_mean": base_mean,
+                    "compare_mean": comp_mean,
+                    "mean_diff": mean_diff,
+                    "std_diff": std_diff,
+                    "ci95_low": ci_low,
+                    "ci95_high": ci_high,
+                    "cohens_dz": cohens_dz,
+                    "cohens_d": cohens_d,
+                    "median_diff": med_diff,
+                    "iqr_diff": iqr_diff,
+                    "q05_diff": q05_diff,
+                    "q95_diff": q95_diff,
+                    "p_value": p_val,
+                }
+            )
+
+    return pd.DataFrame(rows, columns=out_cols)
 
 
 def compute_oat_sensitivity(
@@ -654,8 +801,19 @@ def _plot_exp1_influence_regimes(exp1_df: pd.DataFrame, out_path: Path) -> Path:
 def _plot_exp2_age_vs_expertise(exp2_df: pd.DataFrame, out_path: Path) -> Path:
     fig, axes = plt.subplots(1, 2, figsize=(13.2, 4.6))
 
-    # Panel A: Inexperienced older vs Experienced younger epistemic share when beta_A=2, beta_X=2
-    sub_both = exp2_df[(exp2_df["beta_age"] == 2.0) & (exp2_df["beta_experience"] == 2.0)]
+    age_col = (
+        "beta_age_percentile"
+        if "beta_age_percentile" in exp2_df.columns
+        else "beta_age"
+    )
+    exp_col = (
+        "beta_topic_experience"
+        if "beta_topic_experience" in exp2_df.columns
+        else "beta_experience"
+    )
+
+    # Panel A: High-age/low-experience vs Low-age/high-experience epistemic share when beta_A=2, beta_X=2
+    sub_both = exp2_df[(exp2_df[age_col] == 2.0) & (exp2_df[exp_col] == 2.0)]
     sum_a = summarize_across_seeds(
         sub_both,
         group_cols=["age_effect_mode"],
@@ -665,21 +823,21 @@ def _plot_exp2_age_vs_expertise(exp2_df: pd.DataFrame, out_path: Path) -> Path:
     sum_a = sum_a.set_index("age_effect_mode").reindex(modes)
     x = np.arange(len(modes))
     w = 0.34
-    axes[0].bar(x - w / 2, sum_a["inexp_older_ep_infl_mean"], width=w, yerr=_ci_errs(sum_a, "inexp_older_ep_infl"), capsize=3, color="#D55E00", label="Inexperienced older ($A\\geq 0.65, X\\leq 0.35$)")
-    axes[0].bar(x + w / 2, sum_a["exp_younger_ep_infl_mean"], width=w, yerr=_ci_errs(sum_a, "exp_younger_ep_infl"), capsize=3, color="#0072B2", label="Experienced younger ($A\\leq 0.35, X\\geq 0.65$)")
+    axes[0].bar(x - w / 2, sum_a["inexp_older_ep_infl_mean"], width=w, yerr=_ci_errs(sum_a, "inexp_older_ep_infl"), capsize=3, color="#D55E00", label="High age_percentile, low topic_exp ($A\\geq 0.65, X\\leq 0.35$)")
+    axes[0].bar(x + w / 2, sum_a["exp_younger_ep_infl_mean"], width=w, yerr=_ci_errs(sum_a, "exp_younger_ep_infl"), capsize=3, color="#0072B2", label="Low age_percentile, high topic_exp ($A\\leq 0.35, X\\geq 0.65$)")
     axes[0].set_xticks(x)
     axes[0].set_xticklabels(modes)
     axes[0].set_ylabel("Mean outgoing epistemic influence")
-    axes[0].set_title("A. Inexperienced Older vs. Experienced Younger ($\\beta_A=\\beta_X=2$)", fontweight="bold")
-    axes[0].legend(loc="best", frameon=False, fontsize=7.6)
+    axes[0].set_title("A. Synthetic Age Percentile vs. Topic Experience ($\\beta_A=\\beta_X=2$)", fontweight="bold")
+    axes[0].legend(loc="best", frameon=False, fontsize=7.4)
 
     # Panel B: Belief shift across rho_AX and (beta_A, beta_X) under positive age mode (plus beta_A=0 baselines)
     sub_b = exp2_df[
         (exp2_df["age_effect_mode"] == "positive")
-        | ((exp2_df["beta_age"] == 0.0) & (exp2_df["age_effect_mode"] == "zero"))
+        | ((exp2_df[age_col] == 0.0) & (exp2_df["age_effect_mode"] == "zero"))
     ].copy()
     sub_b["pair"] = sub_b.apply(
-        lambda r: f"bA={int(r['beta_age'])}, bX={int(r['beta_experience'])} ({r['age_effect_mode']})",
+        lambda r: f"bA={int(r[age_col])}, bX={int(r[exp_col])} ({r['age_effect_mode']})",
         axis=1,
     )
     sum_b = summarize_across_seeds(
@@ -708,7 +866,7 @@ def _plot_exp2_age_vs_expertise(exp2_df: pd.DataFrame, out_path: Path) -> Path:
     axes[1].legend(loc="best", frameon=False, fontsize=7.5)
 
     fig.suptitle(
-        "Experiment 2: Age-Based Authority vs. Topic-Specific Experience",
+        "Experiment 2: Synthetic Age Percentile vs. Topic Experience Score",
         fontsize=12.0,
         fontweight="bold",
         y=1.02,
@@ -855,16 +1013,24 @@ def _plot_exp4_info_vs_social(exp4_df: pd.DataFrame, out_path: Path) -> Path:
 def _plot_exp7_factorial_interactions(exp7_df: pd.DataFrame, out_path: Path) -> Path:
     factors = ["beta_T", "beta_X", "beta_A", "beta_R"]
     available_ctx = list(exp7_df["context"].unique())
-    panel_specs = []
-    if "persistence_combined" in available_ctx:
-        panel_specs.append(("persistence_combined", "mean_falsification_gap", "A. Persistence (Combined): $G_T$ Effects"))
-    if "emergence_polarized" in available_ctx:
-        panel_specs.append(("emergence_polarized", "mean_falsification_gap", "B. Emergence (Polarized): $G_T$ Effects"))
-    elif "emergence_skewed" in available_ctx:
-        panel_specs.append(("emergence_skewed", "mean_belief_shift", "B. Emergence (Skewed): $|b_T - b_0|$ Effects"))
+    label_map = {
+        "persistence_combined_ws": "A. Persistence (WS): $G_T$",
+        "persistence_combined_ba": "B. Persistence (BA): $G_T$",
+        "persistence_combined_sbm": "C. Persistence (SBM): $G_T$",
+        "emergence_polarized_sbm": "D. Emergence (SBM): $G_T$",
+        "persistence_combined": "A. Persistence (Combined): $G_T$",
+        "emergence_polarized": "B. Emergence (Polarized): $G_T$",
+    }
+    panel_specs = [
+        (ctx, "mean_falsification_gap", label_map.get(ctx, f"{ctx}: $G_T$"))
+        for ctx in available_ctx
+    ]
 
-    fig, axes = plt.subplots(1, len(panel_specs), figsize=(6.8 * len(panel_specs), 5.0), squeeze=False)
-    for ax, (ctx, target, title) in zip(axes[0], panel_specs):
+    ncols = min(2, len(panel_specs))
+    nrows = (len(panel_specs) + ncols - 1) // ncols
+    fig, axes = plt.subplots(nrows, ncols, figsize=(6.8 * ncols, 4.6 * nrows), squeeze=False)
+    flat_axes = axes.ravel()
+    for ax, (ctx, target, title) in zip(flat_axes, panel_specs):
         sub = exp7_df[exp7_df["context"] == ctx]
         eff_df = compute_factorial_effects(sub, factors, target)
         eff_sub = eff_df[eff_df["order"] <= 2].copy().sort_values("effect")
@@ -884,8 +1050,11 @@ def _plot_exp7_factorial_interactions(exp7_df: pd.DataFrame, out_path: Path) -> 
         ax.set_xlabel("Factorial effect (95% CI)")
         ax.set_title(title, fontweight="bold")
 
+    for ax in flat_axes[len(panel_specs) :]:
+        ax.set_visible(False)
+
     fig.suptitle(
-        "Experiment 7: $2^4$ Factorial Main & Two-Way Interaction Effects ($\\beta_T, \\beta_X, \\beta_A, \\beta_R \\in \\{0, 1.5\\}$)",
+        "Experiment 7: $2^4$ Factorial Main & Two-Way Interactions Across Networks ($\\beta_T, \\beta_X, \\beta_A, \\beta_R \\in \\{0, 1.5\\}$)",
         fontsize=11.8,
         fontweight="bold",
         y=1.02,
@@ -948,21 +1117,21 @@ def _plot_exp8_gamma_hysteresis(
     axes[1].legend(loc="best", frameon=False, fontsize=7.0)
 
     area_df = compute_hysteresis_summary(hyst_df)
-    for mode, color, marker, lbl in (
-        ("hill", "#0072B2", "o", "Hill $g_\\gamma$"),
-        ("logistic", "#D55E00", "s", "Logistic $g_\\gamma$"),
+    for mode, color, marker, ls, lbl in (
+        ("hill", "#0072B2", "o", "-", "Hill $g_\\gamma$ ($g'(0.5)=\\gamma$)"),
+        ("logistic", "#D55E00", "s", "--", "Slope-matched Logistic ($g'(0.5)=\\gamma$)"),
     ):
         sub = area_df[area_df["norm_salience_mode"] == mode].sort_values("norm_nonlinearity")
         if sub.empty:
             continue
-        axes[2].plot(sub["norm_nonlinearity"], sub["hysteresis_area"], color=color, marker=marker, lw=2.1, label=lbl)
-    axes[2].set_title("C. Hysteresis Area: Hill vs. Logistic", fontweight="bold")
-    axes[2].set_xlabel("Nonlinearity parameter $\\gamma$")
+        axes[2].plot(sub["norm_nonlinearity"], sub["hysteresis_area"], color=color, marker=marker, ls=ls, lw=2.1, label=lbl)
+    axes[2].set_title("C. Slope-Matched Hysteresis Area", fontweight="bold")
+    axes[2].set_xlabel("Matched midpoint slope $\\gamma = g'(0.5)$")
     axes[2].set_ylabel("Hysteresis area $\\Delta_{\\mathrm{hyst}}$")
-    axes[2].legend(loc="best", frameon=False)
+    axes[2].legend(loc="best", frameon=False, fontsize=7.4)
 
     fig.suptitle(
-        "Experiment 8a: Sensitivity of Bistability & Hysteresis to $\\gamma$ and Functional Form",
+        "Experiment 8a: Slope-Matched Hill vs. Logistic Nonlinearity & Hysteresis Robustness",
         fontsize=12.0,
         fontweight="bold",
         y=1.02,

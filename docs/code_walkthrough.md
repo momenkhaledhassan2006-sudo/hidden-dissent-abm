@@ -75,7 +75,7 @@ print(base.init_expression_mean, heterog.beta_experience_ep)  # None 1.5
   - `build_network(network_type, n_agents, avg_degree, rewire_prob, homophily, rng)` $\to$ `nx.Graph`: Builds an undirected simple graph (`erdos_renyi`, `watts_strogatz`, `barabasi_albert`, or `homophilic_sbm`), removes self-loops, and assigns balanced `block` node attributes (`0` for `node_id < N // 2`, `1` otherwise).
   - `assign_influence_weights(graph, mode, rng)` $\to$ `dict[int, float]`: Assigns baseline node weights `w_base` (`1.0` for `"uniform"` and `"heterogeneous"`, degree for `"degree"`, or lognormal draws for `"lognormal"`).
   - `compute_node_centralities(graph)` $\to$ `dict[int, float]`: Computes $\deg(i) / \max_k \deg(k) \in [0, 1]$.
-  - `generate_agent_attributes(..., age_experience_corr, susceptibility_std, rng)` $\to$ `(ages, experiences, susceptibilities)`: Uses a Gaussian copula (`_norm_cdf`) to draw $A_i, X_i \in (0, 1)$ with controlled correlation $\rho_{AX}$ and receiver susceptibility $\chi_i \in [0, 3]$. When `heterogeneous_attributes=False`, returns uniform $(0.5, 0.5, 1.0)$.
+  - `generate_agent_attributes(..., age_experience_corr, susceptibility_std, rng)` $\to$ `(age_percentiles, topic_experience_scores, susceptibilities)`: Uses a Gaussian copula (`_norm_cdf`) to draw synthetic normalised `age_percentile` $A_i \in (0, 1)$ and `topic_experience_score` $X_i \in (0, 1)$ with controlled correlation $\rho_{AX}$ and receiver susceptibility $\chi_i \in [0, 3]$. When `heterogeneous_attributes=False`, returns uniform $(0.5, 0.5, 1.0)$.
   - `build_relationship_graph(graph, block_by_node, ..., rng)` $\to$ `nx.DiGraph`: Creates directed edges `(u, v)` and `(v, u)` for every undirected edge `{u, v}`. Crucially, edge `(j, i)` stores `trust = T_{ij}` (receiver `i`'s trust in source `j`) and `relationship_strength = R_{ij}` (symmetric tie strength, optionally overridden for cross-block bridges via `weak_bridge_strength`).
   - `sync_relationship_graph(...)` and `add_community_bridges(...)`: Mutate or rebuild `relationship_graph` cleanly after mid-run rewiring or bridge insertion while preserving attributes on surviving edges.
   - `rewire_network_step(graph, public_expressions, rewire_fraction, homophily, rng)` $\to$ `nx.Graph`: Rewires edges using **only** `public_expressions` (preserving strict non-observability of private beliefs).
@@ -84,10 +84,10 @@ print(base.init_expression_mean, heterog.beta_experience_ep)  # None 1.5
 ### 3.3 `src/hidden_dissent/agent.py` — `OpinionAgent` & Live Potential Math
 - **Purpose:** Defines `OpinionAgent` (subclassing `mesa.discrete_space.CellAgent`) and pure mathematical helpers for age curves and directed influence potentials.
 - **Key helper functions:**
-  - `compute_age_effect(age, mode)` $\to$ `float`: Evaluates `zero`, `positive`, `negative`, or `inverted_u` ($4 A_j(1 - A_j)$).
-  - `compute_directed_potentials(receiver, neighbor, relationship_graph, config, age_effect_mode=None)` $\to$ `(v_ep, v_norm)`: Reads live node attributes (`age`, `experience`, `centrality`, `influence_weight`) and live edge `(neighbor.node_id, receiver.node_id)` attributes (`trust`, `relationship_strength`), returning unnormalised epistemic and normative potentials under `"exponential"` or `"additive"` aggregation. Computing live means mid-run shocks to `experience` or `age_effect_mode` take effect immediately with zero stale caches.
+  - `compute_age_effect(age_percentile, mode)` $\to$ `float`: Evaluates `zero`, `positive`, `negative`, or `inverted_u` ($4 A_j(1 - A_j)$).
+  - `compute_directed_potentials(receiver, neighbor, relationship_graph, config, age_effect_mode=None)` $\to$ `(v_ep, v_norm)`: Reads live node attributes (`age_percentile`, `topic_experience_score`, `centrality`, `influence_weight`) and live edge `(neighbor.node_id, receiver.node_id)` attributes (`trust`, `relationship_strength`), returning unnormalised epistemic and normative potentials under `"exponential"` or `"additive"` aggregation. Computing live means mid-run shocks to `topic_experience_score` or `age_effect_mode` take effect immediately with zero stale caches.
 - **Class `OpinionAgent`:**
-  - **Stored state:** `node_id`, `private_belief`, `initial_belief` (immutable anchor), `public_expression`, `dissent_cost`, `influence_weight`, `stubbornness`, `block`, `age`, `experience`, `centrality`, `susceptibility`, `received_signals` (`list[tuple[float, float]]`), plus staging buffers `_next_private_belief` and `_next_public_expression`.
+  - **Stored state:** `node_id`, `private_belief`, `initial_belief` (immutable anchor), `public_expression`, `dissent_cost`, `influence_weight`, `stubbornness`, `block`, `age_percentile`, `topic_experience_score`, `centrality`, `susceptibility`, `received_signals` (`list[tuple[float, float]]`), plus staging buffers `_next_private_belief` and `_next_public_expression`.
   - **`_aggregate_signals()`** $\to$ `(r_bar, s_bar, w_info)`: Filters `received_signals` with $r > 0$, computes peak weight $\bar{r}_i = \max r$, weighted signal average $\bar{s}_i = \sum r s / \sum r$, and `w_info = info_weight * r_bar`.
   - **`compute_next_state()`:** Reads neighbors via `self.cell.neighborhood`, computes live potentials, builds the bounded-confidence attention set $\mathcal{A}_i(t)$ using only neighbors' `public_expression`, updates private belief via `convex_fj` or `weighted_logit_pooling` (using `_logit_delta` and `_expit`), computes normative weighted mean $\bar{e}_i^{\text{norm}}(t)$, applies `norm_salience`, and stages `_next_private_belief` and `_next_public_expression` without mutating `private_belief` or `public_expression`.
   - **`commit_next_state()`:** Copies `_next_private_belief` $\to$ `private_belief` and `_next_public_expression` $\to$ `public_expression`. This two-phase split guarantees synchronous updating—no agent sees a neighbor's step $t+1$ expression while computing step $t$.
@@ -102,7 +102,7 @@ print(base.init_expression_mean, heterog.beta_experience_ep)  # None 1.5
     3. Draws baseline `influence_weight`s and creates all `OpinionAgent` instances sorted by `node_id`, placing each onto `self.grid[node_id]`.
     4. Spawns an isolated child RNG `self._attr_rng` unconditionally so `"uniform"` and `"heterogeneous"` ($\beta = 0$) consume identical `self.rng` draws and match bit-for-bit.
     5. Populates $(A_i, X_i, C_i, \chi_i)$ and `self.relationship_graph`.
-    6. Configures `mesa.DataCollector` with 14 model metrics (`MODEL_METRIC_NAMES`) and optional agent reporters (`collect_agent_data`). Immediately calls `self.datacollector.collect(self)` to record step $0$.
+    6. Configures `mesa.DataCollector` with 16 model metrics (`MODEL_METRIC_NAMES`, including `belief_mae` and `belief_rmse`) and optional agent reporters (`collect_agent_data`). Immediately calls `self._collect_step_data()` (which computes `compute_model_metrics` once per step and passes it to `self.datacollector.collect(self)`) to record step $0$.
   - **`_diffuse_signals()`:** Clears `agent.received_signals` and `self.last_signal_transfers`, selects seeds via `_select_seed_nodes()` (`random`, `hubs`, or `fixed`), draws noisy signals around `true_state`, and runs **deterministic best-weight relaxation BFS** up to `signal_ttl` hops. Each directed edge draws its tie-modulated forwarding coin `p_edge` at most once per seed, and updates a receiver whenever a path delivers strictly higher `r_next`.
   - **`_apply_shock()`:** Fires when `step_count == shock_step` and mutates runtime state according to `shock_type` (`dissent_cost`, `network_rewire`, `info_access`, `community_bridge`, `credibility_shift`, or `influence_redistribution`). When topology changes, it refreshes `centrality`, rebuilds `self.grid`, and re-attaches `agent.cell`.
 
@@ -126,11 +126,12 @@ print(df[["mean_private_belief", "mean_public_expression", "hidden_dissent_fract
 ```
 
 ### 3.5 `src/hidden_dissent/metrics.py` — Outcome Metrics & Diagnostics
-- **Purpose:** Computes all 14 step-level population metrics and offline trajectory diagnostics.
+- **Purpose:** Computes all 16 step-level population metrics and offline trajectory diagnostics.
 - **Key functions:**
-  - `norm_salience(m, gamma, mode="hill")` $\to$ `float`: Nonlinear S-curve $g_\gamma(m)$ supporting `"hill"` and `"logistic"`.
+  - `slope_matched_logistic_kappa(gamma)` $\to$ `float`: Solves $(\kappa/4)/\tanh(\kappa/4) = \gamma$ so logistic norm salience matches the Hill midpoint derivative $g'(0.5) = \gamma$.
+  - `norm_salience(m, gamma, mode="hill")` $\to$ `float`: Nonlinear S-curve $g_\gamma(m)$ supporting `"hill"` and slope-matched `"logistic"`.
   - `compute_hidden_dissent_at_threshold(beliefs, expressions, threshold=0.50)` $\to$ `float`: Fraction privately opposing the public majority relative to `threshold` while publicly complying.
-  - `compute_model_metrics(model)` $\to$ `dict[str, float]`: Reads agent arrays (`private_belief`, `initial_belief`, `public_expression`, `block`, `received_signals`) and `model.last_signal_transfers` to return all 14 metrics in `MODEL_METRIC_NAMES`.
+  - `compute_model_metrics(model)` $\to$ `dict[str, float]`: Reads agent arrays (`private_belief`, `initial_belief`, `public_expression`, `block`, `received_signals`) and `model.last_signal_transfers` to return all 16 metrics in `MODEL_METRIC_NAMES`, including `belief_mae` and `belief_rmse` against `true_state`.
   - `bimodality_coefficient(values)`, `hysteresis_area(param_values, high_branch, low_branch)`, `cascade_jump_stats(series)`: Post-simulation diagnostics for distribution shape, loop area, and transition velocity.
 
 ### 3.6 `src/hidden_dissent/experiments.py` — Controlled Suites & Parallel Execution
@@ -138,12 +139,13 @@ print(df[["mean_private_belief", "mean_public_expression", "hidden_dissent_fract
 - **How a batch run works:**
   - Each experiment builder (e.g., `run_family_a_emergence`, `run_exp2_age_vs_expertise`, `run_exp7_factorial_interactions`) constructs a list of `(SimulationConfig, metadata_dict, keep_timeseries, extra_mode)` specifications and pairs each specification with `seeds = [100, 101, ...]`.
   - `_execute_task(task)` runs inside a worker process with `collect_agent_data=False`, steps `HiddenDissentModel.from_config` for `config.steps` steps, extracts final-step metrics plus optional diagnostics (`influence_stats`, `age_exp_groups`, `block_stats`, or `threshold_sensitivity`), and optionally attaches full trajectories (`keep_timeseries=True`).
-  - `run_quick_suite(output_dir)` (5 seeds, lighter grids) and `run_full_suite(output_dir)` (20 core seeds / 15 heavy seeds) execute all 12 suites in a shared process pool and write 15 CSV files into `results/data/`.
+  - `run_quick_suite(output_dir)` (5 seeds, lighter grids) and `run_full_suite(output_dir)` (100 matched seeds for core/factorial/robustness suites and 200 matched seeds for Exp 1) execute all 12 suites in a shared process pool and write 15 CSV files into `results/data/`.
 
 ### 3.7 `src/hidden_dissent/analysis.py` — Aggregation, Factorial OLS & Figures
 - **Purpose:** Reads simulation CSV tables and computes statistical summaries and publication figures. Does **not** run simulations itself.
 - **Key functions:**
-  - `summarize_across_seeds(df, group_cols, metric_cols)` $\to$ `pd.DataFrame`: Computes `mean`, `std`, `median`, `iqr`, and 95% $t$-confidence intervals (`ci95_low`, `ci95_high`) across random seeds.
+  - `summarize_across_seeds(df, group_cols, metric_cols)` $\to$ `pd.DataFrame`: Computes `mean`, `std`, `median`, `iqr`, 5th/95th percentiles (`q05`, `q95`), and 95% $t$-confidence intervals (`ci95_low`, `ci95_high`) across random seeds.
+  - `compare_matched_conditions(...)` $\to$ `pd.DataFrame`: Computes matched-seed paired mean differences, SD of differences, 95% $t$-CI, Cohen's $d_z$ and pooled Cohen's $d$, difference quantiles, and paired $t$-test $p$-values.
   - `compute_oat_sensitivity(df, param_col, target_col)` $\to$ `dict[str, float]`: Computes one-at-a-time normalized sensitivity.
   - `compute_factorial_effects(df, factor_cols, target_col)` $\to$ `pd.DataFrame`: Estimates $2^k$ main and interaction effects with 95% CIs and $p$-values via orthogonal $\{-1, +1\}$ contrast OLS.
   - `compute_hysteresis_summary(hyst_df)` $\to$ `pd.DataFrame`: Aggregates high vs. low branches across seeds and integrates `hysteresis_area`.
@@ -172,6 +174,6 @@ print(df[["mean_private_belief", "mean_public_expression", "hidden_dissent_fract
 ## 4. End-to-End Data Pipeline: From Agents to CSVs and PNGs
 
 1. **Agent level (`OpinionAgent`):** At each step $t$, `compute_next_state` + `commit_next_state` update `agent.private_belief` and `agent.public_expression`.
-2. **Model level (`compute_model_metrics`):** Immediately after updating, `self.datacollector.collect(self)` reads all $N$ agents into NumPy arrays and saves 14 scalar summary metrics (mean belief, mean expression, falsification gap, hidden dissent, bipolarity, exposure, etc.) into an internal table.
+2. **Model level (`compute_model_metrics`):** Immediately after updating, `self._collect_step_data()` reads all $N$ agents into NumPy arrays and saves 16 scalar summary metrics (mean belief, mean expression, falsification gap, hidden dissent, bipolarity, `belief_mae`, `belief_rmse`, exposure, etc.) into an internal table.
 3. **Experiment level (`_execute_task` & `_run_suite`):** At step $T$, `experiments.py` extracts the final row (plus optional Gini/group/threshold columns) or full trajectory DataFrame for each `(condition, seed)` pair and exports 15 tidy CSVs to `results/data/`.
 4. **Analysis & plotting (`analysis.py`):** `generate_all_figures` reads those exact CSVs from disk—never re-running simulations—aggregates means and 95% $t$-CIs across seeds via `summarize_across_seeds`, and saves the 10 PNG figures in `results/figures/`. Consequently, you can regenerate or restyle every figure in seconds using `--figures-only`.

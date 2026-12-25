@@ -18,7 +18,7 @@ def run_sensitivity_programme(
     output_dir: Path,
     *,
     quick: bool = False,
-    n_seeds: int = 15,
+    n_seeds: int = 100,
     max_workers: int | None = None,
 ) -> dict[str, Path]:
     """Execute Experiment 8 suites and save CSV outputs to ``output_dir``."""
@@ -59,7 +59,7 @@ def main() -> int:
     written = run_sensitivity_programme(
         args.output_dir,
         quick=args.quick,
-        n_seeds=5 if args.quick else 15,
+        n_seeds=5 if args.quick else 100,
         max_workers=args.workers,
     )
     print(f"Sensitivity programme finished in {time.perf_counter() - t0:.1f}s ({len(written)} files).")

@@ -193,10 +193,10 @@ def build_model_params(scenario: str = "combined") -> dict[str, Any]:
             "type": "Select",
             "value": str(cfg.age_effect_mode),
             "values": sorted(VALID_AGE_EFFECT_MODES),
-            "label": "Age Effect Mode f(A_j)",
+            "label": "Age-Percentile Effect Mode f(A_j)",
         },
         "beta_experience_ep": Slider(
-            "Epistemic Experience Weight (beta_X^ep)",
+            "Epistemic Topic-Experience Weight (beta_X^ep)",
             value=float(cfg.beta_experience_ep),
             min=-3.0,
             max=3.0,
@@ -210,7 +210,7 @@ def build_model_params(scenario: str = "combined") -> dict[str, Any]:
             step=0.25,
         ),
         "beta_age_norm": Slider(
-            "Normative Age Weight (beta_A^norm)",
+            "Normative Age-Percentile Weight (beta_A^norm)",
             value=float(cfg.beta_age_norm),
             min=-3.0,
             max=3.0,
@@ -534,8 +534,8 @@ def build_influence_relationship_figure(model: HiddenDissentModel) -> Figure:
     if nodes:
         ep_vals = np.array([profiles[n]["mean_ep_influence"] for n in nodes], dtype=float)
         norm_vals = np.array([profiles[n]["mean_norm_influence"] for n in nodes], dtype=float)
-        exp_vals = np.array([float(model._node_to_agent[n].experience) for n in nodes], dtype=float)
-        age_vals = np.array([float(model._node_to_agent[n].age) for n in nodes], dtype=float)
+        exp_vals = np.array([float(model._node_to_agent[n].topic_experience_score) for n in nodes], dtype=float)
+        age_vals = np.array([float(model._node_to_agent[n].age_percentile) for n in nodes], dtype=float)
         cent_vals = np.array([float(model._node_to_agent[n].centrality) for n in nodes], dtype=float)
         trust_vals = np.array([profiles[n]["mean_incoming_trust"] for n in nodes], dtype=float)
         rel_vals = np.array([profiles[n]["mean_relationship_strength"] for n in nodes], dtype=float)
@@ -554,7 +554,7 @@ def build_influence_relationship_figure(model: HiddenDissentModel) -> Figure:
             linewidths=0.45,
             alpha=0.88,
         )
-        fig.colorbar(sc, ax=ax_ep_norm, fraction=0.046, pad=0.04, label="Experience $X_j$")
+        fig.colorbar(sc, ax=ax_ep_norm, fraction=0.046, pad=0.04, label="Topic experience score $X_j$")
 
         combined_rank = np.argsort(-(ep_vals + norm_vals))[:3]
         for idx in combined_rank:
@@ -584,7 +584,13 @@ def build_influence_relationship_figure(model: HiddenDissentModel) -> Figure:
     ax_ep_norm.grid(alpha=0.25, linestyle="--")
 
     # Panel 2: Correlation with characteristics explaining WHY agents hold influence
-    trait_names = ["Experience $X_j$", "Age $A_j$", "Centrality $C_j$", "Trust $T_{ij}$", "Rel. Strength $R_{ij}$"]
+    trait_names = [
+        "Topic exp. score $X_j$",
+        "Age percentile $A_j$",
+        "Centrality $C_j$",
+        "Trust $T_{ij}$",
+        "Rel. Strength $R_{ij}$",
+    ]
     trait_arrays = [exp_vals, age_vals, cent_vals, trust_vals, rel_vals]
     ep_corrs = [_safe_pearson_r(ep_vals, t) for t in trait_arrays]
     norm_corrs = [_safe_pearson_r(norm_vals, t) for t in trait_arrays]

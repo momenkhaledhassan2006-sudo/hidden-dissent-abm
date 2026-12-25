@@ -17,8 +17,8 @@ from hidden_dissent.experiments import (
 def run_influence_programme(
     output_dir: Path,
     *,
-    n_seeds_core: int = 20,
-    n_seeds_factorial: int = 15,
+    n_seeds_core: int = 100,
+    n_seeds_factorial: int = 100,
     max_workers: int | None = None,
 ) -> dict[str, Path]:
     """Execute Experiments 2, 3, 4, and 7, saving CSV outputs to ``output_dir``."""
@@ -59,8 +59,8 @@ def main() -> int:
     t0 = time.perf_counter()
     written = run_influence_programme(
         args.output_dir,
-        n_seeds_core=5 if args.quick else 20,
-        n_seeds_factorial=5 if args.quick else 15,
+        n_seeds_core=5 if args.quick else 100,
+        n_seeds_factorial=5 if args.quick else 100,
         max_workers=args.workers,
     )
     print(f"Influence programme finished in {time.perf_counter() - t0:.1f}s ({len(written)} files).")

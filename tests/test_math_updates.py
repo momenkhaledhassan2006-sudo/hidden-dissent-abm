@@ -18,6 +18,7 @@ from hidden_dissent.metrics import (
     hysteresis_area,
     network_segregation_assortativity,
     norm_salience,
+    slope_matched_logistic_kappa,
 )
 from tests.conftest import build_custom_graph_model
 
@@ -290,12 +291,16 @@ def test_decoupled_information_diffusion_trust_credibility_ties_and_relaxation()
     )
     m_seed.step()
     # Seed 0 packet weight = kappa_0 = 0.60 (even though X_0 = 0.20 and phi_X = 1.0)
-    assert m_seed._node_to_agent[0].received_signals == pytest.approx([(0.10, 0.60)], abs=1e-12)
+    assert len(m_seed._node_to_agent[0].received_signals) == 1
+    assert m_seed._node_to_agent[0].received_signals[0] == pytest.approx(
+        (0.10, 0.60), abs=1e-12
+    )
     # Relay 0 -> 1: delta_hop * ((1 - 0.25) * kappa_0_agent + 0.25 * T_{1,0})
     # where kappa_0_agent = 0.20 and T_{1,0} = trusts[(0, 1)] = 0.80
     expected_r_01 = 0.80 * (0.75 * 0.20 + 0.25 * 0.80)
-    assert m_seed._node_to_agent[1].received_signals == pytest.approx(
-        [(0.10, expected_r_01)], abs=1e-12
+    assert len(m_seed._node_to_agent[1].received_signals) == 1
+    assert m_seed._node_to_agent[1].received_signals[0] == pytest.approx(
+        (0.10, expected_r_01), abs=1e-12
     )
 
     # 2. Accurate signal from untrusted source (omega_T=1, T=0) vs inaccurate from trusted source
@@ -407,8 +412,9 @@ def test_decoupled_information_diffusion_trust_credibility_ties_and_relaxation()
     )
     m_relax.step()
     # Node 3 must retain the higher-weight 2-hop packet (0.608) rather than 1-hop (0.08)
-    assert m_relax._node_to_agent[3].received_signals == pytest.approx(
-        [(0.20, 0.80 * 0.80 * 0.95)], abs=1e-12
+    assert len(m_relax._node_to_agent[3].received_signals) == 1
+    assert m_relax._node_to_agent[3].received_signals[0] == pytest.approx(
+        (0.20, 0.80 * 0.80 * 0.95), abs=1e-12
     )
 
 
@@ -478,32 +484,144 @@ def test_exact_weighted_logit_pooling_step_and_short_circuit() -> None:
 
 
 def test_norm_salience_hill_and_logistic_properties() -> None:
-    """Verify fixed points, clamping, linearity for hill gamma=1, and logistic S-curve properties."""
+    """Verify fixed points, clamping, exact linear limit at gamma=1, and slope-matched midpoint derivative."""
     for mode in ("hill", "logistic"):
-        for gamma in (1.0, 2.0, 4.0, 10.0):
+        for gamma in (1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 10.0):
             assert norm_salience(0.0, gamma, mode=mode) == pytest.approx(0.0, abs=1e-15)
             assert norm_salience(-0.3, gamma, mode=mode) == pytest.approx(0.0, abs=1e-15)
             assert norm_salience(0.5, gamma, mode=mode) == pytest.approx(0.5, abs=1e-15)
             assert norm_salience(1.0, gamma, mode=mode) == pytest.approx(1.0, abs=1e-15)
             assert norm_salience(1.4, gamma, mode=mode) == pytest.approx(1.0, abs=1e-15)
-            # Symmetry around 0.5
+            # Odd symmetry around (0.5, 0.5)
             assert norm_salience(0.25, gamma, mode=mode) + norm_salience(
                 0.75, gamma, mode=mode
             ) == pytest.approx(1.0, abs=1e-15)
 
-    # Hill gamma=1 is exact linear identity g(m) = m
-    for m in (0.1, 0.25, 0.4, 0.7, 0.9):
-        assert norm_salience(m, 1.0, mode="hill") == pytest.approx(m, abs=1e-15)
+        # Exact linear identity g_1(m) = m for both Hill and slope-matched Logistic
+        for m in (0.1, 0.25, 0.4, 0.7, 0.9):
+            assert norm_salience(m, 1.0, mode=mode) == pytest.approx(m, abs=1e-15)
 
-    # Logistic gamma=1 is explicitly non-linear (mild S-curve with kappa=2)
-    assert norm_salience(0.25, 1.0, mode="logistic") != pytest.approx(0.25, abs=1e-3)
-    assert norm_salience(0.25, 1.0, mode="logistic") < 0.25
-    assert norm_salience(0.75, 1.0, mode="logistic") > 0.75
-
-    # S-shaped amplification for gamma = 4.0 in both modes
-    for mode in ("hill", "logistic"):
+        # S-shaped amplification for gamma = 4.0 in both modes
         assert norm_salience(0.25, 4.0, mode=mode) < 0.25
         assert norm_salience(0.75, 4.0, mode=mode) > 0.75
+
+    # Exact slope-matching verification at m = 0.5 via central finite difference
+    h = 1e-6
+    assert slope_matched_logistic_kappa(1.0) == 0.0
+    for gamma in (1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0):
+        hill_slope = (
+            norm_salience(0.5 + h, gamma, mode="hill")
+            - norm_salience(0.5 - h, gamma, mode="hill")
+        ) / (2.0 * h)
+        log_slope = (
+            norm_salience(0.5 + h, gamma, mode="logistic")
+            - norm_salience(0.5 - h, gamma, mode="logistic")
+        ) / (2.0 * h)
+        assert hill_slope == pytest.approx(gamma, rel=1e-6)
+        assert log_slope == pytest.approx(gamma, rel=1e-6)
+        assert log_slope == pytest.approx(hill_slope, rel=1e-6)
+        if gamma > 1.0:
+            kappa = slope_matched_logistic_kappa(gamma)
+            u = 0.25 * kappa
+            assert (u / math.tanh(u)) == pytest.approx(gamma, abs=1e-12)
+
+
+def test_relationship_weight_normalisation_and_scale_invariance() -> None:
+    """Epistemic and normative weights sum to 1 and are invariant to uniform potential scaling."""
+    graph = nx.star_graph(3)
+    cfg = SimulationConfig(
+        n_agents=4,
+        influence_mode="heterogeneous",
+        beta_trust_ep=1.2,
+        beta_relationship_ep=0.8,
+        beta_trust_norm=0.6,
+        beta_relationship_norm=1.4,
+        confidence_bound=1.0,
+        dissent_cost=2.0,
+        norm_nonlinearity=1.0,
+        signal_rate=0.0,
+    )
+    m_base = build_custom_graph_model(
+        graph,
+        config=cfg,
+        private_beliefs={0: 0.3, 1: 0.4, 2: 0.5, 3: 0.6},
+        public_expressions={0: 0.5, 1: 0.2, 2: 0.6, 3: 0.9},
+        influence_weights={0: 1.0, 1: 1.0, 2: 1.0, 3: 1.0},
+        trusts={(1, 0): 0.9, (2, 0): 0.4, (3, 0): 0.1, (0, 1): 0.2, (0, 2): 0.7, (0, 3): 0.8},
+        relationship_strengths={
+            (1, 0): 0.2, (0, 1): 0.2,
+            (2, 0): 0.8, (0, 2): 0.8,
+            (3, 0): 0.5, (0, 3): 0.5,
+        },
+    )
+    m_scaled = build_custom_graph_model(
+        graph,
+        config=cfg,
+        private_beliefs={0: 0.3, 1: 0.4, 2: 0.5, 3: 0.6},
+        public_expressions={0: 0.5, 1: 0.2, 2: 0.6, 3: 0.9},
+        influence_weights={0: 7.5, 1: 7.5, 2: 7.5, 3: 7.5},
+        trusts={(1, 0): 0.9, (2, 0): 0.4, (3, 0): 0.1, (0, 1): 0.2, (0, 2): 0.7, (0, 3): 0.8},
+        relationship_strengths={
+            (1, 0): 0.2, (0, 1): 0.2,
+            (2, 0): 0.8, (0, 2): 0.8,
+            (3, 0): 0.5, (0, 3): 0.5,
+        },
+    )
+    # Verify normalized shares sum to 1.0
+    a0 = m_base._node_to_agent[0]
+    pots = [
+        compute_directed_potentials(a0, m_base._node_to_agent[j], m_base.relationship_graph, cfg)
+        for j in (1, 2, 3)
+    ]
+    ep_sum = sum(p[0] for p in pots)
+    norm_sum = sum(p[1] for p in pots)
+    assert sum(p[0] / ep_sum for p in pots) == pytest.approx(1.0, abs=1e-12)
+    assert sum(p[1] / norm_sum for p in pots) == pytest.approx(1.0, abs=1e-12)
+
+    # Uniform multiplicative scaling of baseline weights leaves updates invariant
+    m_base.step()
+    m_scaled.step()
+    assert m_base._node_to_agent[0].private_belief == pytest.approx(
+        m_scaled._node_to_agent[0].private_belief, abs=1e-12
+    )
+    assert m_base._node_to_agent[0].public_expression == pytest.approx(
+        m_scaled._node_to_agent[0].public_expression, abs=1e-12
+    )
+
+
+def test_belief_estimation_error_mae_and_rmse() -> None:
+    """Verify exact belief_mae and belief_rmse against true_state and RMSE >= MAE."""
+    graph = nx.complete_graph(4)
+    cfg = SimulationConfig(
+        n_agents=4,
+        true_state=0.20,
+        signal_rate=1.0,
+        info_accuracy=1.0,
+        signal_noise_scale=0.0,
+        info_weight=0.80,
+        social_influence=0.0,
+        stubbornness=0.0,
+        dissent_cost=0.0,
+    )
+    model = build_custom_graph_model(
+        graph,
+        config=cfg,
+        private_beliefs={0: 0.20, 1: 0.40, 2: 0.60, 3: 1.00},
+        public_expressions={0: 0.20, 1: 0.40, 2: 0.60, 3: 1.00},
+    )
+    m0 = compute_model_metrics(model)
+    errs = np.array([0.0, 0.2, 0.4, 0.8])
+    assert m0["belief_mae"] == pytest.approx(float(np.mean(errs)), abs=1e-12)
+    assert m0["belief_rmse"] == pytest.approx(float(np.sqrt(np.mean(errs**2))), abs=1e-12)
+    assert m0["belief_rmse"] > m0["belief_mae"]
+
+    # After noiseless accurate signals around true_state=0.20, both MAE and RMSE strictly decrease
+    for _ in range(5):
+        model.step()
+    m5 = compute_model_metrics(model)
+    assert m5["belief_mae"] < m0["belief_mae"]
+    assert m5["belief_rmse"] < m0["belief_rmse"]
+    assert m5["belief_rmse"] >= m5["belief_mae"] - 1e-12
 
 
 @pytest.mark.parametrize("belief_mode", ["convex_fj", "weighted_logit_pooling"])

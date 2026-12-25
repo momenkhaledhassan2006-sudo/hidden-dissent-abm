@@ -33,8 +33,9 @@ Each agent $i \in \{0, \dots, N-1\}$ resides on an undirected social graph `mode
 - **Private belief $b_i(t) \in [0, 1]$:** Strictly internal; never read by any other agent $j \neq i$, bounded-confidence filter, or rewiring rule.
 - **Immutable anchor $b_i(0) \in [0, 1]$:** The agent's initial belief (Friedkin–Johnsen anchoring).
 - **Public expression $e_i(t) \in [0, 1]$:** Observable to network neighbors $j \in \mathcal{N}(i)$.
-- **Individual attributes:** Synthetic normalized age $A_i \in [0, 1]$, topic-specific experience $X_i \in [0, 1]$ (generated via a Gaussian copula with controllable correlation $\rho_{AX}$), normalized degree centrality $C_i \in [0, 1]$, dissent cost $c_i(t) \ge 0$, and receiver epistemic susceptibility $\chi_i \ge 0$.
-- **Directed dyadic attributes on edge $(j \to i)$:** Receiver $i$'s trust in source $j$ ($T_{ij} \in [0, 1]$, asymmetric in general) and relationship strength ($R_{ij} \in [0, 1]$).
+- **Individual attributes:** Synthetic normalised `age_percentile` $A_i \in (0, 1)$ and `topic_experience_score` $X_i \in (0, 1)$ (generated via a Gaussian copula with controllable correlation $\rho_{AX}$; explicitly synthetic normalised characteristics rather than demographic measurements), normalized degree centrality $C_i \in [0, 1]$, dissent cost $c_i(t) \ge 0$, and receiver epistemic susceptibility $\chi_i \ge 0$.
+- **Dyadic attributes on edge $(j \to i)$:** Directed interpersonal trust $T_{ij} \in [0, 1]$ (receiver $i$'s trust in source $j$, asymmetric in general per Mayer et al., 1995) and symmetric relationship strength $R_{ij} = R_{ji} \in [0, 1]$ (shared structural tie strength per Granovetter, 1973).
+- **Epistemic vs. subjective interpretation of $b_i(t)$:** When external signals about `true_state` ($v_{\text{true}} \in [0, 1]$) are active (`signal_rate > 0, info_weight > 0`), private beliefs represent continuous estimates of an underlying objective state and estimation accuracy is tracked via `belief_mae` and `belief_rmse`. In zero-signal scenarios (`social_influence`, `conformity_dissent`), $v_{\text{true}}$ is inactive and $b_i(t)$ represents a subjective attitude rather than an estimate of an external reference.
 
 Each simulation step `HiddenDissentModel.step()` executes five synchronous phases:
 
@@ -42,7 +43,7 @@ Each simulation step `HiddenDissentModel.step()` executes five synchronous phase
 2. **Stage compute (`OpinionAgent.compute_next_state`):** Computes live epistemic ($\alpha^{\text{ep}}_{j \to i}$) and normative ($\alpha^{\text{norm}}_{j \to i}$) neighbor weights, updates private belief $b_i(t+1)$ over initial anchor, current belief, $\varepsilon$-filtered neighbors' *public* expressions, and aggregated signals, then computes public expression $e_i(t+1)$ as a compromise between $b_i(t+1)$ and the nonlinearly weighted neighborhood norm.
 3. **Synchronous commit (`OpinionAgent.commit_next_state`):** Atomically commits $(b_i(t+1), e_i(t+1))$ across all agents.
 4. **Optional transition shock (at `shock_step`):** Applies one of six controlled interventions (`dissent_cost`, observable `network_rewire`, `info_access`, `community_bridge`, `credibility_shift`, or `influence_redistribution`).
-5. **Data collection:** Records 14 population-level metrics (`MODEL_METRIC_NAMES`) via `mesa.DataCollector`.
+5. **Data collection:** Records 16 population-level metrics (`MODEL_METRIC_NAMES`, including `belief_mae` and `belief_rmse`) via `mesa.DataCollector`.
 
 ---
 
@@ -55,7 +56,7 @@ and normalised into attention shares $\alpha^{\text{ep}}_{j \to i}(t)$ over the 
 Private beliefs update via anchored Friedkin–Johnsen convex pooling (`convex_fj`, or `weighted_logit_pooling` as a log-odds ablation):
 $$b_i^{\text{det}}(t+1) = \frac{\lambda_{\text{anchor}} b_i(0) + (1 - \lambda_{\text{anchor}}) b_i(t) + \chi_i \lambda_{\text{soc}} \mathbb{I}[\mathcal{A}_i(t) \neq \emptyset]\,\bar{e}_i^{\text{att}}(t) + \lambda_{\text{info}}\bar{r}_i(t)\,\bar{s}_i(t)}{\lambda_{\text{anchor}} + (1 - \lambda_{\text{anchor}}) + \chi_i \lambda_{\text{soc}} \mathbb{I}[\mathcal{A}_i(t) \neq \emptyset] + \lambda_{\text{info}}\bar{r}_i(t)}.$$
 
-Public expressions balance $b_i(t+1)$ against the nonlinear norm salience $g_\gamma(\bar{e}_i^{\text{norm}}(t))$ (`"hill"` default $m^\gamma / (m^\gamma + (1-m)^\gamma)$, or `"logistic"` ablation):
+Public expressions balance $b_i(t+1)$ against the nonlinear norm salience $g_\gamma(\bar{e}_i^{\text{norm}}(t))$ (`"hill"` default $m^\gamma / (m^\gamma + (1-m)^\gamma)$, or slope-matched `"logistic"` solving $(\kappa^*/4)/\tanh(\kappa^*/4) = \gamma$ so both curves share $g'(0.5) = \gamma$, $g(0)=0$, $g(1)=1$, and $g_1(m)=m$):
 $$e_i(t+1) = \operatorname{clip}\!\left(\frac{b_i(t+1) + c_i(t)\,g_\gamma(\bar{e}_i^{\text{norm}}(t))}{1 + c_i(t)},\; 0,\; 1\right).$$
 
 See [`docs/mathematical_model.md`](docs/mathematical_model.md) for a first-principles explanation of every symbol, worked numerical examples, and exact Python line references.
@@ -64,7 +65,7 @@ See [`docs/mathematical_model.md`](docs/mathematical_model.md) for a first-princ
 
 ## 5. Experimental Design
 
-To avoid conflating the *maintenance* of pre-existing falsification with its *spontaneous emergence*, the experimental suite separates three scenario families and eight controlled experiments (20 seeds for core suites, 15 seeds for factorial and robustness grids):
+To avoid conflating the *maintenance* of pre-existing falsification with its *spontaneous emergence*, the experimental suite separates three scenario families and eight controlled experiments using **matched random seeds** (**100 seeds** `100..199` for core, factorial, and robustness suites; **200 seeds** `100..299` for Exp 1 equal vs. heterogeneous influence):
 
 - **Family A — Emergence (`exp5_emergence`):** Strictly aligned initialization ($e_i(0) = b_i(0)$) across symmetric, skewed, and polarized initial beliefs, crossing equal vs. heterogeneous influence, dissent cost $c \in \{0, 2.5, 4.0\}$, and localized counter-evidence vs. none.
 - **Family B — Persistence (`scenarios_persistence`):** Benchmarks `info_only`, `social_influence`, `conformity_dissent` ($\mu_{b,0}=0.32, \mu_{e,0}=0.85$), and `combined` across equal vs. heterogeneous influence and Watts–Strogatz, Barabási–Albert, and homophilic SBM networks.
@@ -75,24 +76,24 @@ To avoid conflating the *maintenance* of pre-existing falsification with its *sp
 
 ## 6. Main Findings
 
-| Experiment / Condition | Final $\bar{b}_T$ | Final $\bar{e}_T$ | Gap $G_T$ | Hidden Dissent ($\tau=0.50$) |
+| Experiment / Condition (100/200 matched seeds) | Final $\bar{b}_T$ | Final $\bar{e}_T$ | Gap $G_T$ | Hidden Dissent ($\tau=0.50$) |
 |---|---:|---:|---:|---:|
-| **Emergence:** `symmetric` ($c=2.5$, localized info, equal) | 0.202 | 0.058 | 0.144 | 0.0% |
-| **Emergence:** `polarized` ($c=2.5$, localized info, equal) | 0.293 | 0.372 | 0.207 | 0.2% |
-| **Emergence:** `symmetric` ($c=4.0$, no evidence, equal) | 0.484 | 0.438 | 0.275 | 23.2% |
-| **Persistence:** `info_only` (WS, equal) | 0.399 | 0.399 | 0.000 | 0.0% |
-| **Persistence:** `conformity_dissent` (WS, equal) | 0.345 | 0.835 | 0.490 | 80.7% |
-| **Persistence:** `combined` (WS, equal) | 0.229 | 0.775 | 0.546 | 99.9% |
-| **Persistence:** `combined` (WS, heterogeneous) | 0.245 | 0.780 | 0.534 | 97.5% |
-| **Transition:** `dissent_cost` drop ($c \times 0.25$ at $t=30$, equal) | 0.226 | 0.129 | 0.097 | 0.0% |
-| **Transition:** `network_rewire` (30% observable at $t=30$, equal) | 0.259 | 0.813 | 0.553 | 99.2% |
-| **Transition:** `info_access` surge ($\eta=0.40$ at $t=30$, equal) | 0.246 | 0.809 | 0.563 | 100.0% |
+| **Emergence:** `symmetric` ($c=2.5$, localized info, equal) | 0.207 | 0.077 | 0.152 | 1.1% |
+| **Emergence:** `polarized` ($c=2.5$, localized info, equal) | 0.294 | 0.374 | 0.207 | 0.4% |
+| **Emergence:** `symmetric` ($c=4.0$, no evidence, equal) | 0.484 | 0.460 | 0.269 | 23.1% |
+| **Persistence:** `info_only` (WS, equal) | 0.400 | 0.400 | 0.000 | 0.0% |
+| **Persistence:** `conformity_dissent` (WS, equal) | 0.340 | 0.834 | 0.494 | 81.4% |
+| **Persistence:** `combined` (WS, equal) | 0.228 | 0.774 | 0.546 | 100.0% |
+| **Persistence:** `combined` (WS, heterogeneous) | 0.239 | 0.778 | 0.538 | 98.1% |
+| **Transition:** `dissent_cost` drop ($c \times 0.25$ at $t=30$, equal) | 0.222 | 0.127 | 0.095 | 0.0% |
+| **Transition:** `network_rewire` (30% observable at $t=30$, equal) | 0.257 | 0.812 | 0.555 | 99.4% |
+| **Transition:** `info_access` surge ($\eta=0.40$ at $t=30$, equal) | 0.244 | 0.809 | 0.564 | 100.0% |
 
-1. **Hidden dissent rarely emerges spontaneously from aligned states:** When $e_i(0) = b_i(0)$, localized counter-evidence shifts both private beliefs and public expressions downward together ($H_T \le 1.3\%$ across all localized-evidence runs), and neither heterogeneous influence nor high dissent cost produces population-wide pluralistic ignorance. Pre-existing public–private gaps in `conformity_dissent` and `combined` reflect **persistence** of an initial asymmetry rather than endogenous emergence.
-2. **Dissent cost dominates transitions; observable rewiring and more information do not break a false consensus:** Cutting dissent cost at $t=30$ collapses public conformity (`max_cascade_velocity` $= 0.236$, $H_T = 0.0\%$), whereas 30% observable rewiring ($H_T = 99.2\%$), higher signal access ($H_T = 100.0\%$), or halving source credibility ($H_T = 98.9\%$) leave the false consensus intact because agents cannot observe private dissent.
-3. **Heterogeneous influence reshapes *who* leads without overturning macro persistence:** Under heterogeneous weights, outgoing epistemic Gini rises from `0.090` to `0.244`, and when $\beta_A = \beta_X = 2.0$ with positive age authority, inexperienced older agents hold epistemic influence nearly equal to experienced younger peers (`0.867` vs. `0.893`). Yet in the $2^4$ factorial design (Exp 7), main effects of $(\beta_T, \beta_X, \beta_A, \beta_R)$ on $G_T$ are small (`-0.007` or less) with negligible two-way interactions.
-4. **Trust gates accurate evidence, and tie-dependent transmission governs weak-tie bridging:** In Exp 4, when acceptance is trust-weighted ($\omega_T = 1.0$) and interpersonal trust is low ($\mu_T = 0.15$), accurate signals ($a_{\text{info}} = 0.90$) leave mean beliefs stalled at `0.432` (no social influence) or `0.688` (with conformity), versus `0.332` and `0.568` under high trust ($\mu_T = 0.85$). In segregated SBM networks ($h=0.85$, Exp 3), weak cross-block bridges ($R = 0.15$) block cross-group exposure (`51.4%`) when transmission favors strong ties ($\theta_R = +0.6$), whereas weak-tie advantage ($\theta_R = -0.6$) restores exposure (`80.4%`) and narrows the community belief gap (`0.495` vs. `0.578`).
-5. **Bistability depends sensitively on the Hill functional form and $\gamma$:** Under Hill salience, hysteresis area grows from `0.000` at $\gamma=1.0$ to `1.988` at $\gamma=4.0$ and `2.452` at $\gamma=8.0$. Switching `combined` from Hill $g_4$ to normalised logistic $g_4$ collapses the persistent false consensus ($G_T: 0.546 \to 0.100$, $H_T: 99.9\% \to 0.0\%$), showing that persistence at $\bar{e}_0 = 0.85$ depends on the steepness of the chosen S-curve.
+1. **Hidden dissent rarely emerges spontaneously from aligned states:** When $e_i(0) = b_i(0)$, localized counter-evidence shifts both private beliefs and public expressions downward together ($H_T = 0.0\%$ in skewed beliefs, $0.4\%$ in polarized beliefs, $1.1\%$–$5.6\%$ in symmetric beliefs). Pre-existing public–private gaps in `conformity_dissent` and `combined` reflect **persistence** of an initial asymmetry rather than endogenous emergence.
+2. **Dissent cost dominates transitions; observable rewiring and more information do not break a false consensus:** Cutting dissent cost at $t=30$ collapses public conformity (`max_cascade_velocity` $= 0.235$, $H_T = 0.0\%$), whereas 30% observable rewiring ($H_T = 99.4\%$), higher signal access ($H_T = 100.0\%$), or halving source credibility ($H_T = 99.3\%$) leave the false consensus intact because agents cannot observe private dissent.
+3. **Heterogeneous influence reshapes *who* leads without overturning macro persistence (200 matched seeds):** Enabling heterogeneous weights raises outgoing epistemic Gini from `0.093` to `0.249` ($+0.1567$, $d = +10.61$), yet shifts `mean_falsification_gap` by only `-0.0082` (95% CI `[-0.0090, -0.0075]`) in `persistence_combined` and `+0.0014` in `emergence_skewed`. Across all four network configurations in Exp 7 (WS, BA, SBM persistence, and polarized SBM emergence; 100 seeds each), `age_percentile` and `relationship_strength` softmax weights have negligible independent or interaction effects ($|\text{eff}| \le 0.0024$).
+4. **Trust gates accurate evidence, and tie-dependent transmission governs weak-tie bridging:** In Exp 4 (100 matched seeds), low interpersonal trust ($\mu_T = 0.15$ vs. $0.85$ at $\omega_T = 1.0, a_{\text{info}} = 0.90$) increases `belief_mae` by `+0.0986` (`0.183 -> 0.282`, $\lambda_{\text{soc}} = 0$) to `+0.1179` (`0.418 -> 0.536`, $\lambda_{\text{soc}} = 0.6$), far exceeding the `+0.0247`–`+0.0384` effect of low signal accuracy. In segregated SBM networks ($h=0.85$, Exp 3), weak cross-block bridges ($R = 0.15$) cut Block-1 exposure to `50.7%` when forwarding favors strong ties ($\theta_R = +0.6$), whereas weak-tie advantage ($\theta_R = -0.6$) restores exposure to `77.3%` (matched diff `+0.2655`, 95% CI `[+0.2072, +0.3238]`) and narrows the community belief gap (`0.512` vs. `0.594`).
+5. **Hysteresis and collective transitions are robust across slope-matched Hill and logistic curves:** Matching midpoint slopes $g'(0.5) = \gamma$ via $\kappa^*(\gamma)$ yields closely aligned hysteresis areas (`2.0266` vs. `1.9792` at $\gamma = 4.0$; `2.4519` vs. `2.4515` at $\gamma = 8.0$), persistence (`0.546` vs. `0.541`, paired diff `-0.0051`, $H_T = 100.0\%$ in both), and `institutional_shock` collapse velocities (`0.235` vs. `0.234`). Tipping is governed by the local midpoint slope $\gamma$ relative to $(1+c)/c$, not by the algebraic Hill formula.
 
 ![Family A Emergence](results/figures/fig1_family_a_emergence.png)
 ![Family C Transitions](results/figures/fig3_family_c_transitions.png)
@@ -123,7 +124,7 @@ To avoid conflating the *maintenance* of pre-existing falsification with its *sp
 │   └── sensitivity_analysis.py      # Runner for Exp 8 nonlinearity & robustness grids
 ├── scripts/
 │   └── run_experiments.py           # Unified CLI (--quick / --full / --figures-only)
-├── tests/                           # Automated pytest suite (168 passed)
+├── tests/                           # Automated pytest suite (182 passed)
 ├── results/
 │   ├── data/                        # 15 v2 CSV tables
 │   ├── figures/                     # fig1–fig10 PNG outputs
@@ -145,7 +146,7 @@ To avoid conflating the *maintenance* of pre-existing falsification with its *sp
 
 ## 8. Installation and Reproduction
 
-Verified environment: **Python `3.14.6`**, **Mesa `3.5.5`**, **NetworkX `3.7`**, **NumPy `2.5.3`**, **Pandas `3.0.6`**, **SciPy `1.18.1`**, **Matplotlib `3.11.2`**, **Solara `1.69.1`**, **Altair `6.4.0`**, **pytest `9.1.1`**.
+Verified clean-venv environment: **Python `3.14.6`**, **Mesa `3.5.5`**, **NetworkX `3.7`**, **NumPy `2.5.5`**, **Pandas `3.1.2`**, **SciPy `1.18.1`**, **Matplotlib `3.11.2`**, **Solara `1.69.2`**, **Altair `6.4.0`**, **pytest `9.2.0`**.
 
 ```bash
 # 1. Create and activate a virtual environment, then install in editable mode
@@ -154,7 +155,7 @@ pip install -e ".[dev]"
 # 2. Run a fast 5-seed experiment check into a temporary directory
 python scripts/run_experiments.py --quick --output-dir _tmp_verify
 
-# 3. Run the full 20/15-seed experimental suite and generate all CSVs and figures
+# 3. Run the full 100/200 matched-seed experimental suite and generate all CSVs and figures
 python scripts/run_experiments.py --full
 
 # 4. Regenerate figures strictly from existing CSVs in results/data/
@@ -163,11 +164,11 @@ python scripts/run_experiments.py --figures-only
 # 5. Launch the interactive Solara visualization
 solara run src/hidden_dissent/viz.py
 
-# 6. Run the automated test suite (168 collected, 168 passed, 0 failed, 0 skipped)
+# 6. Run the automated test suite (182 collected, 182 passed, 0 failed, 0 skipped)
 python -m pytest -v
 ```
 
-*(Test-count note: baseline `main` at `3bea4b4` had 85 passing tests—76 across the five original test files plus 9 in `tests/test_challenger_regressions.py`—and `scientific-revision` adds 83 new tests for 168 passing tests total.)*
+*(Test-count note: baseline `main` at `3bea4b4` had 85 passing tests—76 across the five original test files plus 9 in `tests/test_challenger_regressions.py`—and `scientific-revision` adds 97 new tests for 182 passing tests total.)*
 
 Modular scripts in `experiments/` can also be run independently (e.g., `python experiments/influence_experiments.py --quick`).
 
@@ -177,7 +178,7 @@ Modular scripts in `experiments/` can also be run independently (e.g., `python e
 
 - **Stylized theoretical model:** Parameters such as `dissent_cost`, `norm_nonlinearity`, `beta_*`, and synthetic $(A_i, X_i, T_{ij}, R_{ij})$ distributions are exploratory modeling quantities rather than empirically calibrated psychological constants.
 - **Myopic agents:** Agents take neighbors' public statements at face value inside the bounded-confidence window; they do not perform strategic inverse inference to detect preference falsification or engage in endogenous secondary sanctioning.
-- **Sensitivity to functional choices:** Persistent pluralistic ignorance at default parameters depends on the steepness of the Hill salience curve (`norm_salience_mode="hill"`) and pre-existing initial divergence (`init_expression_mean=0.85`).
+- **Sensitivity to midpoint slope and initial divergence:** Persistent pluralistic ignorance at default parameters depends on a steep midpoint slope $\gamma = g'(0.5)$ relative to $(1+c)/c$ and pre-existing initial divergence (`init_expression_mean=0.85`).
 - **Logical sufficiency, not empirical validation:** Simulation outcomes demonstrate what follows logically from the specified update rules, not empirical prevalence in real human populations. See [`docs/limitations.md`](docs/limitations.md) and [`docs/empirical_relevance.md`](docs/empirical_relevance.md).
 
 ---

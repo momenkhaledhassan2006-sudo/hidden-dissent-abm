@@ -1,6 +1,6 @@
 # Scientific Audit and Decision Log
 
-This document records the core modelling decisions made during the scientific revision of *Hidden Dissent, Visible Consensus* (from v1 to v2). Following Part 2 of the project specification, each decision states: (1) the prior approach, (2) its scientific justification, (3) its limitations, (4) reasonable alternatives, (5) the chosen minimal defensible design, and (6) the observed or expected experimental impact.
+This document records the core modelling decisions made during the scientific revision of *Hidden Dissent, Visible Consensus* (from v1 to v2). Each decision states: (1) the prior approach, (2) its scientific justification, (3) its limitations, (4) reasonable alternatives, (5) the chosen minimal defensible design, and (6) the observed experimental impact.
 
 ---
 
@@ -21,8 +21,8 @@ This document records the core modelling decisions made during the scientific re
 2. **Scientific justification:** Captures global differences in status or structural visibility with minimal complexity.
 3. **Limitations:** Ignores dyadic asymmetry: receiver $i$ may trust neighbor $j$ deeply while neighbor $k$ distrusts $j$.
 4. **Reasonable alternatives:** A dense $N \times N$ interaction matrix, or directed edge attributes $(T_{ij}, R_{ij})$ stored on a synchronized `nx.DiGraph` paired with source node attributes $(A_j, X_j, C_j)$ and normalized per receiver via softmax.
-5. **Recommended minimal defensible approach:** Store directed $(T_{ij}, R_{ij})$ on `model.relationship_graph: nx.DiGraph` (edge `(j, i)` denotes source $j \to$ receiver $i$), compute live exponential potentials $v_{j \to i}$, and normalize within each receiver's neighborhood. Provide `"additive"` potential aggregation as a robustness ablation.
-6. **Experimental impact:** Produces heterogeneous local weights (raising epistemic Gini from `0.090` to `0.246`) while reducing bit-for-bit to the v1 equal-influence baseline when all $\beta = 0$ or all attributes are uniform.
+5. **Recommended minimal defensible approach:** Store directed trust $T_{ij} \neq T_{ji}$ (following Mayer et al., 1995, where receiver $i$'s willingness to rely on source $j$ is inherently directional) alongside symmetric relationship strength $R_{ij} = R_{ji}$ (following Granovetter, 1973, where tie strength is a shared structural/interactional property of tie $\{i, j\}$) on `model.relationship_graph: nx.DiGraph` (edge `(j, i)` denotes source $j \to$ receiver $i$). Compute live exponential potentials $v_{j \to i}$ and normalize within each receiver's neighborhood, retaining `"additive"` aggregation as an ablation. Keeping $R_{ij}$ symmetric avoids an unmotivated extra degree of freedom while preserving a clear conceptual separation between shared structural closeness and asymmetric interpersonal trust.
+6. **Experimental impact:** Produces heterogeneous local weights (raising epistemic Gini from `0.093` to `0.249` across 200 matched seeds) while reducing bit-for-bit to the equal-influence baseline when all $\beta = 0$ or all attributes are uniform.
 
 ---
 
@@ -43,7 +43,7 @@ This document records the core modelling decisions made during the scientific re
 2. **Scientific justification:** Kept v1 compact.
 3. **Limitations:** Could not test competing hypotheses about age versus topic-specific expertise, trust versus closeness, or receiver susceptibility.
 4. **Reasonable alternatives:** Detailed life-cycle or endogenous learning models for each trait, versus minimal $[0, 1]$ normalized synthetic attributes.
-5. **Recommended minimal defensible approach:** Represent synthetic $A_j, X_j, C_j \in [0,1]$, directed $T_{ij}, R_{ij} \in [0,1]$, and receiver epistemic susceptibility $\chi_i$ scaling `social_influence` (since receiver-only terms inside a softmax ratio cancel mathematically). Control $\operatorname{Corr}(A_j, X_j) = \rho_{AX}$ via a Gaussian copula and test `age_effect_mode` $\in \{\text{zero}, \text{positive}, \text{negative}, \text{inverted\_u}\}$ so age superiority is never hardcoded.
+5. **Recommended minimal defensible approach:** Represent synthetic normalised `age_percentile` $A_j \in (0, 1)$, `topic_experience_score` $X_j \in (0, 1)$, centrality $C_j \in [0, 1]$, directed trust $T_{ij} \in [0, 1]$, symmetric tie strength $R_{ij} = R_{ji} \in [0, 1]$, and receiver epistemic susceptibility $\chi_i$ scaling `social_influence` (since receiver-only terms inside a softmax ratio cancel mathematically). Control $\operatorname{Corr}(A_j, X_j) = \rho_{AX}$ via a Gaussian copula and test `age_effect_mode` $\in \{\text{zero}, \text{positive}, \text{negative}, \text{inverted\_u}\}$ so age superiority is never hardcoded. Label `age_percentile` and `topic_experience_score` explicitly as synthetic normalised characteristics, not demographic measurements.
 6. **Experimental impact:** Allows single-mechanism isolation (Experiment 3) and collinearity checks (Experiment 2), demonstrating that dyadic influence shares respond sharply to $(\beta_A, \beta_X, \text{age\_effect\_mode})$ even when macro population means shift modestly.
 
 ---
@@ -81,25 +81,25 @@ This document records the core modelling decisions made during the scientific re
 
 ---
 
-## D8. Probing Nonlinear Conformity $g_\gamma$ and Functional Fragility
+## D8. Slope-Matched Nonlinear Conformity Comparison ($g_\gamma$ Hill vs. Logistic)
 
-1. **Prior approach (v1):** Defaulted to Hill exponent $\gamma = 4.0$ and compared only against $\gamma = 1.0$.
-2. **Scientific justification:** Smooth S-curve interpolating linear conformity ($\gamma=1$) and step thresholds ($\gamma \to \infty$).
-3. **Limitations:** $\gamma = 4.0$ is a tuning constant, not an empirically established psychological constant; attributing real-world tipping behavior to $\gamma = 4.0$ without functional-form checks risks mistaking an algebraic property of $g_\gamma$ for social reality.
-4. **Reasonable alternatives:** Sweep $\gamma$ densely across topologies, $N$, and heterogeneous weights, and test an alternative S-shaped function (`"logistic"`).
-5. **Recommended minimal defensible approach:** Sweep $\gamma \in \{1, 1.5, 2, 3, 4, 6, 8\}$ across $c \in [0, 4]$, compare `"hill"` vs. `"logistic"` ($g_\gamma^{\text{logistic}}(m)$ with slope parameter $\kappa_\gamma = 2\gamma$), and test across ER/WS/BA/SBM and $N \in \{40, 80, 160\}$.
-6. **Experimental impact:** Reveals substantial **functional-form sensitivity**: at $c=2.5, \gamma=4.0$, Hill locks into false consensus ($\bar{e}_T = 0.774$, hysteresis area $1.988$) whereas Logistic collapses to truth-telling ($\bar{e}_T = 0.049$); Logistic requires $\gamma \approx 8$ ($\kappa_\gamma = 16$, hysteresis area $1.943$) to match the slope of Hill at $\gamma = 4$ ($g'(0.5) = 4$).
+1. **Prior approach (v1 & early v2):** v1 defaulted to Hill exponent $\gamma = 4.0$ and compared only against $\gamma = 1.0$. An early v2 draft introduced a normalised logistic curve with $\kappa = 2\gamma$, which had midpoint derivative $g'(0.5) = (\gamma/2)/\tanh(\gamma/2) \approx 2.075$ at $\gamma = 4.0$—roughly half the Hill slope ($g'(0.5) = \gamma = 4.0$)—confounding functional form with steepness.
+2. **Scientific justification:** Comparing alternative S-curves requires controlling their local slope at the bifurcation midpoint $m = 0.5$ and preserving identical boundary values $g(0)=0, g(1)=1$, symmetry $g(1-m)=1-g(m)$, and linear limit $g_1(m) = m$.
+3. **Limitations:** Even with matched midpoint slopes, Hill and normalised logistic differ slightly in tail curvature (Hill has zero endpoint derivative for $\gamma > 1$; normalised logistic retains a small positive endpoint slope).
+4. **Reasonable alternatives:** Match integrated $L_2$ distance, match inflection-point slope $g'(0.5) = \gamma$, or test piecewise-linear thresholds.
+5. **Recommended minimal defensible approach:** Match midpoint slopes analytically by solving $(\kappa^*(\gamma)/4)/\tanh(\kappa^*(\gamma)/4) = \gamma$ for $\gamma > 1$ (with exact linear limit $g_1(m) = m$ at $\gamma = 1$) via `slope_matched_logistic_kappa(gamma)`, and sweep $\gamma \in \{1, 1.5, 2, 3, 4, 6, 8\}$ across both functions with 100 matched seeds on persistence, hysteresis, and `institutional_shock` transitions.
+6. **Experimental impact:** Under the controlled slope-matched comparison, **hysteresis, persistent false consensus, and collective dissent-cost transitions are robust across both functional forms**: at $\gamma = 4.0, c = 2.5$, Hill and slope-matched logistic yield $G_T = 0.546$ vs. $0.541$ (paired diff $-0.0051$, $H_T = 1.000$ in both), hysteresis areas $2.0266$ vs. $1.9792$, and `institutional_shock` collapse velocities $0.235$ vs. $0.234$. Bistability is governed by the local midpoint slope $\gamma$ relative to $(1+c)/c$, not by the algebraic Hill formula.
 
 ---
 
-## D9. Focused, Non-Redundant Outcome Metrics
+## D9. Focused Outcome Metrics and Epistemic Estimation Error (`belief_mae`, `belief_rmse`)
 
-1. **Prior approach (v1):** Used `consensus_index` ($1 - 4\operatorname{Var}(e)$), `private_polarization` ($\operatorname{Std}(b)$), and a single `hidden_dissent_fraction` at $\tau = 0.5$.
+1. **Prior approach (v1):** Used `consensus_index` ($1 - 4\operatorname{Var}(e)$), `private_polarization` ($\operatorname{Std}(b)$), a single `hidden_dissent_fraction` at $\tau = 0.5$, and no formal estimation-error metrics against `true_state`.
 2. **Scientific justification:** Compact summary metrics.
-3. **Limitations:** `1 - 4 Var(e)` equals $1.0$ even when every agent expresses $0.5$ (pure uncertainty, not consensus); $\operatorname{Std}(b)$ cannot distinguish uniform dispersion from two-camp bipolarization; $\tau = 0.5$ is arbitrary for agents clustered near $0.5$.
-4. **Reasonable alternatives:** Proliferate dozens of redundant metrics, or rename precisely and add targeted non-overlapping indicators.
-5. **Recommended minimal defensible approach:** Rename `consensus_index` $\to$ `public_expression_concentration` and `private/public_polarization` $\to$ `private/public_dispersion`; add `private_bipolarity` ($4 f_- f_+ (\mu_+ - \mu_-)^2$), `directional_agreement`, `mean_belief_shift`, `community_belief_gap`, `signal_exposure_fraction`, and threshold sensitivity checks at $\tau \in \{0.35, 0.50, 0.65\}$.
-6. **Experimental impact:** Directly demonstrates the conceptual fix in Family B (`social_influence` yields `public_expression_concentration = 0.977` around $\bar{e}_T = 0.491$, which is concentration around uncertainty rather than consensus) and documents $\tau$-sensitivity in `conformity_dissent` ($H_T = 0.595 \to 0.810 \to 0.974$ across $\tau \in \{0.35, 0.50, 0.65\}$).
+3. **Limitations:** `1 - 4 Var(e)` equals $1.0$ even when every agent expresses $0.5$ (pure uncertainty, not consensus); $\operatorname{Std}(b)$ cannot distinguish uniform dispersion from two-camp bipolarization; $\tau = 0.5$ is arbitrary for agents clustered near $0.5$; and conflating subjective attitudes with estimation error against `true_state` is conceptually inaccurate.
+4. **Reasonable alternatives:** Proliferate dozens of redundant metrics, or rename precisely and add targeted non-overlapping indicators with clear epistemic scope.
+5. **Recommended minimal defensible approach:** Rename `consensus_index` $\to$ `public_expression_concentration` and `private/public_polarization` $\to$ `private/public_dispersion`; add `private_bipolarity` ($4 f_- f_+ (\mu_+ - \mu_-)^2$), `directional_agreement`, `mean_belief_shift`, `belief_mae`, `belief_rmse`, `community_belief_gap`, `signal_exposure_fraction`, and threshold sensitivity checks at $\tau \in \{0.35, 0.50, 0.65\}$. Clarify explicitly that `belief_mae` and `belief_rmse` measure estimation error against `true_state` in evidence-active scenarios (`signal_rate > 0, info_weight > 0`), whereas zero-signal scenarios represent subjective attitudes where deviation from `true_state` is not estimation error.
+6. **Experimental impact:** Directly demonstrates the conceptual fix in Family B (`social_influence` yields `public_expression_concentration = 0.978` around $\bar{e}_T = 0.495$), quantifies estimation error in Exp 4 (`belief_mae` rises by $+0.1179$ under low trust vs. $+0.0247$ under low accuracy at $\lambda_{\text{soc}} = 0.6$), and documents $\tau$-sensitivity in `conformity_dissent` ($H_T = 0.604 \to 0.814 \to 0.978$).
 
 ---
 
