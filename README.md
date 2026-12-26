@@ -35,7 +35,7 @@ Each agent $i \in \{0, \dots, N-1\}$ resides on an undirected social graph `mode
 - **Public expression $e_i(t) \in [0, 1]$:** Observable to network neighbors $j \in \mathcal{N}(i)$.
 - **Individual attributes:** Synthetic normalised `age_percentile` $A_i \in (0, 1)$ and `topic_experience_score` $X_i \in (0, 1)$ (generated via a Gaussian copula with controllable correlation $\rho_{AX}$; explicitly synthetic normalised characteristics rather than demographic measurements), normalized degree centrality $C_i \in [0, 1]$, dissent cost $c_i(t) \ge 0$, and receiver epistemic susceptibility $\chi_i \ge 0$.
 - **Dyadic attributes on edge $(j \to i)$:** Directed interpersonal trust $T_{ij} \in [0, 1]$ (receiver $i$'s trust in source $j$, asymmetric in general per Mayer et al., 1995) and symmetric relationship strength $R_{ij} = R_{ji} \in [0, 1]$ (shared structural tie strength per Granovetter, 1973).
-- **Epistemic vs. subjective interpretation of $b_i(t)$:** When external signals about `true_state` ($v_{\text{true}} \in [0, 1]$) are active (`signal_rate > 0, info_weight > 0`), private beliefs represent continuous estimates of an underlying objective state and estimation accuracy is tracked via `belief_mae` and `belief_rmse`. In zero-signal scenarios (`social_influence`, `conformity_dissent`), $v_{\text{true}}$ is inactive and $b_i(t)$ represents a subjective attitude rather than an estimate of an external reference.
+- **Epistemic vs. subjective interpretation of $b_i(t)$:** When external signals about `true_state` ($v_{\text{true}} \in [0, 1]$) are active (`signal_rate > 0` and `info_weight > 0`), private beliefs represent continuous estimates of an underlying objective state and estimation accuracy is tracked via `belief_mae` and `belief_rmse`. In zero-signal scenarios (`social_influence`, `conformity_dissent`, or whenever `signal_rate == 0` or `info_weight == 0`), $v_{\text{true}}$ is inactive, $b_i(t)$ represents a subjective attitude, and `belief_mae`/`belief_rmse` are reported as `NaN` so downstream analyses do not interpret them as estimation error.
 
 Each simulation step `HiddenDissentModel.step()` executes five synchronous phases:
 
@@ -114,7 +114,7 @@ To avoid conflating the *maintenance* of pre-existing falsification with its *sp
 │   ├── network.py                   # Topologies, copula traits, DiGraph relationships, rewiring
 │   ├── agent.py                     # OpinionAgent, live potentials & two-phase state updates
 │   ├── model.py                     # HiddenDissentModel, decoupled BFS diffusion & 6 shock types
-│   ├── metrics.py                   # 14 model metrics, norm_salience, BC, hysteresis & jump stats
+│   ├── metrics.py                   # 16 model metrics, slope-matched norm_salience, BC, hysteresis & jump stats
 │   ├── experiments.py               # Family A/B/C & Exp 1–8 batch runners
 │   ├── analysis.py                  # Seed summaries (95% t-CI, median/IQR), OLS & 10 figures
 │   └── viz.py                       # Decoupled SolaraViz interactive dashboard
@@ -124,7 +124,7 @@ To avoid conflating the *maintenance* of pre-existing falsification with its *sp
 │   └── sensitivity_analysis.py      # Runner for Exp 8 nonlinearity & robustness grids
 ├── scripts/
 │   └── run_experiments.py           # Unified CLI (--quick / --full / --figures-only)
-├── tests/                           # Automated pytest suite (182 passed)
+├── tests/                           # Automated pytest suite (183 passed)
 ├── results/
 │   ├── data/                        # 15 v2 CSV tables
 │   ├── figures/                     # fig1–fig10 PNG outputs
@@ -164,11 +164,11 @@ python scripts/run_experiments.py --figures-only
 # 5. Launch the interactive Solara visualization
 solara run src/hidden_dissent/viz.py
 
-# 6. Run the automated test suite (182 collected, 182 passed, 0 failed, 0 skipped)
+# 6. Run the automated test suite (183 collected, 183 passed, 0 failed, 0 skipped)
 python -m pytest -v
 ```
 
-*(Test-count note: baseline `main` at `3bea4b4` had 85 passing tests—76 across the five original test files plus 9 in `tests/test_challenger_regressions.py`—and `scientific-revision` adds 97 new tests for 182 passing tests total.)*
+*(Test-count note: baseline `main` at `3bea4b4` had 85 passing tests—76 across the five original test files plus 9 in `tests/test_challenger_regressions.py`—and `scientific-revision` plus final release corrections add 98 new tests for 183 passing tests total.)*
 
 Modular scripts in `experiments/` can also be run independently (e.g., `python experiments/influence_experiments.py --quick`).
 

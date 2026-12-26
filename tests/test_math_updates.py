@@ -624,6 +624,85 @@ def test_belief_estimation_error_mae_and_rmse() -> None:
     assert m5["belief_rmse"] >= m5["belief_mae"] - 1e-12
 
 
+def test_subjective_attitude_scenarios_return_nan_for_estimation_error_and_downstream_handles_nan() -> None:
+    """When signal_rate == 0 or info_weight == 0, belief_mae/belief_rmse are NaN and downstream summaries stay NaN."""
+    import pandas as pd
+
+    from hidden_dissent.analysis import compare_matched_conditions, summarize_across_seeds
+    from hidden_dissent.model import HiddenDissentModel
+
+    # 1. Canonical subjective-attitude scenarios (signal_rate=0, info_weight=0)
+    for scen in ("social_influence", "conformity_dissent"):
+        m = HiddenDissentModel(scenario=scen, n_agents=20, rng=42)
+        met0 = compute_model_metrics(m)
+        assert math.isnan(met0["belief_mae"])
+        assert math.isnan(met0["belief_rmse"])
+        m.step()
+        met1 = compute_model_metrics(m)
+        assert math.isnan(met1["belief_mae"])
+        assert math.isnan(met1["belief_rmse"])
+
+    # 2. Only one of signal_rate or info_weight active -> still subjective-attitude (NaN)
+    for sr, iw in ((0.0, 0.6), (0.3, 0.0)):
+        m = HiddenDissentModel(n_agents=10, signal_rate=sr, info_weight=iw, rng=7)
+        met = compute_model_metrics(m)
+        assert math.isnan(met["belief_mae"])
+        assert math.isnan(met["belief_rmse"])
+
+    # 3. Mid-run info_access shock activating estimation transitions NaN -> finite
+    m_shock = HiddenDissentModel(
+        n_agents=12,
+        signal_rate=0.0,
+        info_weight=0.6,
+        shock_step=2,
+        shock_type="info_access",
+        shock_signal_rate=0.5,
+        shock_info_accuracy=0.9,
+        rng=9,
+    )
+    assert math.isnan(compute_model_metrics(m_shock)["belief_mae"])
+    m_shock.step()
+    assert math.isnan(compute_model_metrics(m_shock)["belief_mae"])
+    m_shock.step()  # shock fires at step 2 -> _active_signal_rate becomes 0.5
+    met_post = compute_model_metrics(m_shock)
+    assert math.isfinite(met_post["belief_mae"])
+    assert math.isfinite(met_post["belief_rmse"])
+
+    # 4. Downstream analyses do not manufacture estimation errors from NaNs
+    rows = []
+    for cond in ("equal", "heterogeneous"):
+        for seed in (10, 11, 12):
+            m = HiddenDissentModel(
+                scenario="conformity_dissent",
+                n_agents=15,
+                influence_mode="uniform" if cond == "equal" else "heterogeneous",
+                beta_trust_ep=0.0 if cond == "equal" else 1.0,
+                rng=seed,
+            )
+            m.step()
+            met = compute_model_metrics(m)
+            rows.append({"condition": cond, "seed": seed, **met})
+    df = pd.DataFrame(rows)
+
+    summary = summarize_across_seeds(
+        df,
+        group_cols=["condition"],
+        metric_cols=["mean_falsification_gap", "belief_mae", "belief_rmse"],
+    )
+    assert summary["belief_mae_mean"].isna().all()
+    assert summary["belief_rmse_mean"].isna().all()
+    assert summary["mean_falsification_gap_mean"].notna().all()
+
+    matched = compare_matched_conditions(
+        df,
+        condition_col="condition",
+        baseline_val="equal",
+        compare_val="heterogeneous",
+        metric_cols=["mean_falsification_gap", "belief_mae", "belief_rmse"],
+    )
+    assert list(matched["metric"]) == ["mean_falsification_gap"]
+
+
 @pytest.mark.parametrize("belief_mode", ["convex_fj", "weighted_logit_pooling"])
 @pytest.mark.parametrize("signal_rate", [0.0, 0.6])
 @pytest.mark.parametrize("influence_mode", ["uniform", "heterogeneous"])

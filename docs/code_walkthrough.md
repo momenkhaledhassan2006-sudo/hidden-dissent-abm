@@ -165,7 +165,7 @@ print(df[["mean_private_belief", "mean_public_expression", "hidden_dissent_fract
 ### 3.9 Entry Points: `scripts/run_experiments.py` and `experiments/*.py`
 - **`scripts/run_experiments.py`:** Unified CLI accepting `--quick`, `--full`, `--output-dir`, `--figures-only`, and `--workers`. Calls `run_quick_suite` or `run_full_suite` to write `results/data/*.csv`, then calls `generate_all_figures` to write `results/figures/*.png`.
 - **Modular wrappers in `experiments/`:**
-  - `experiments/baseline_experiments.py`: Runs Family A, Family B, Family C, and Exp 1 (`--quick` or 20 seeds).
+  - `experiments/baseline_experiments.py`: Runs Family A, Family B, Family C, and Exp 1 (`--quick` or 100/200 matched seeds).
   - `experiments/influence_experiments.py`: Runs Exp 2, Exp 3, Exp 4, and Exp 7.
   - `experiments/sensitivity_analysis.py`: Runs Exp 8 (gamma sweep, hysteresis, robustness grid, threshold sensitivity).
 

@@ -108,8 +108,23 @@ def compute_hidden_dissent_at_threshold(
     return float(np.mean((b_signs != maj_sign) & (e_signs == maj_sign)))
 
 
+def _objective_estimation_active(model: HiddenDissentModel) -> bool:
+    """Return True when external signals about ``true_state`` are active."""
+    active_rate = float(
+        getattr(model, "_active_signal_rate", model.config.signal_rate)
+    )
+    return active_rate > 0.0 and float(model.config.info_weight) > 0.0
+
+
 def compute_model_metrics(model: HiddenDissentModel) -> dict[str, float]:
-    """Compute all step-level summary metrics from current model/agent state."""
+    """Compute all step-level summary metrics from current model/agent state.
+
+    ``belief_mae`` and ``belief_rmse`` are only meaningful when objective-state
+    estimation is active (``signal_rate > 0`` and ``info_weight > 0``); in
+    subjective-attitude scenarios without active external signals, both are
+    reported as ``NaN``.
+    """
+    est_active = _objective_estimation_active(model)
     agents = list(model.agents)
     if not agents:
         return {
@@ -124,8 +139,8 @@ def compute_model_metrics(model: HiddenDissentModel) -> dict[str, float]:
             "directional_agreement": 1.0,
             "hidden_dissent_fraction": 0.0,
             "mean_belief_shift": 0.0,
-            "belief_mae": 0.0,
-            "belief_rmse": 0.0,
+            "belief_mae": 0.0 if est_active else float("nan"),
+            "belief_rmse": 0.0 if est_active else float("nan"),
             "community_belief_gap": 0.0,
             "signal_transfer_count": float(len(model.last_signal_transfers)),
             "signal_exposure_fraction": 0.0,
@@ -161,9 +176,13 @@ def compute_model_metrics(model: HiddenDissentModel) -> dict[str, float]:
     dir_agreement = float(np.mean(b_signs == e_signs))
     hidden_dissent = compute_hidden_dissent_at_threshold(beliefs, expressions, 0.50)
     mean_shift = float(np.mean(np.abs(beliefs - initial_beliefs)))
-    ref_errors = beliefs - float(model.config.true_state)
-    belief_mae = float(np.mean(np.abs(ref_errors)))
-    belief_rmse = float(np.sqrt(np.mean(ref_errors**2)))
+    if est_active:
+        ref_errors = beliefs - float(model.config.true_state)
+        belief_mae = float(np.mean(np.abs(ref_errors)))
+        belief_rmse = float(np.sqrt(np.mean(ref_errors**2)))
+    else:
+        belief_mae = float("nan")
+        belief_rmse = float("nan")
 
     blk0 = beliefs[blocks == 0]
     blk1 = beliefs[blocks == 1]
