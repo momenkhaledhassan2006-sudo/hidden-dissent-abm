@@ -234,3 +234,56 @@ def test_viz_source_decoupling_and_privacy_labeling() -> None:
     lowered = source.lower()
     assert "unobservable" in lowered
     assert "observer" in lowered
+
+
+def test_solara_scenario_switch_loads_new_preset_and_keeps_user_overrides() -> None:
+    """Switching the scenario dropdown drops stale prior-preset sliders while keeping manual overrides."""
+    from hidden_dissent.config import get_scenario_config
+
+    viz = importlib.import_module("hidden_dissent.viz")
+    viz._SolaraHiddenDissentModel._last_preset_name = None
+    viz._SolaraHiddenDissentModel._last_preset_defaults = None
+
+    # 1. Start on "combined" with its canonical slider values.
+    combined_sliders = viz._preset_slider_values("combined")
+    m_comb = viz._SolaraHiddenDissentModel(scenario="combined", rng=11, **combined_sliders)
+    assert m_comb.config.dissent_cost == get_scenario_config("combined").dissent_cost
+    assert m_comb.config.signal_rate == get_scenario_config("combined").signal_rate
+
+    # 2. Switch scenario to "info_only" while Solara still passes "combined"'s untouched sliders.
+    m_info = viz._SolaraHiddenDissentModel(scenario="info_only", rng=11, **combined_sliders)
+    info_cfg = get_scenario_config("info_only")
+    assert m_info.config.dissent_cost == info_cfg.dissent_cost
+    assert m_info.config.social_influence == info_cfg.social_influence
+    assert m_info.config.signal_rate == info_cfg.signal_rate
+
+    # 3. Switch scenario to "emergence_symmetric" while manually overriding dissent_cost.
+    info_sliders = viz._preset_slider_values("info_only")
+    info_sliders["dissent_cost"] = 3.75
+    m_em = viz._SolaraHiddenDissentModel(
+        scenario="emergence_symmetric", rng=11, **info_sliders
+    )
+    em_cfg = get_scenario_config("emergence_symmetric")
+    assert m_em.config.dissent_cost == 3.75  # explicit user override preserved
+    assert m_em.config.signal_rate == em_cfg.signal_rate  # untouched slider switched to new preset
+
+
+def test_exp9_decoupled_trust_experience_is_orthogonal() -> None:
+    """Experiment 9 varies beta_trust_ep, beta_experience_ep, info_trust_weight, and credibility_experience_weight independently."""
+    from hidden_dissent.experiments import run_exp9_decoupled_trust_experience
+
+    df = run_exp9_decoupled_trust_experience([100, 101], max_workers=1)
+    assert len(df) == 16 * 2
+    factors = [
+        "beta_trust_ep",
+        "beta_experience_ep",
+        "info_trust_weight",
+        "credibility_experience_weight",
+    ]
+    assert len(df[factors].drop_duplicates()) == 16
+    corr = df[factors].corr().to_numpy()
+    for i in range(4):
+        for j in range(4):
+            expected = 1.0 if i == j else 0.0
+            assert abs(corr[i, j] - expected) < 1e-12
+

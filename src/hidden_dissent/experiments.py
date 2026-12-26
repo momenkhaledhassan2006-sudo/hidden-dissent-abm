@@ -1099,6 +1099,60 @@ def run_exp8_threshold_sensitivity(
 
 
 # ---------------------------------------------------------------------------
+# Experiment 9: Decoupled 2^4 Sensitivity Over Epistemic Weights vs. Signal Gating
+# ---------------------------------------------------------------------------
+def run_exp9_decoupled_trust_experience(
+    seeds: Sequence[int],
+    max_workers: int | None = None,
+    executor: ProcessPoolExecutor | None = None,
+) -> pd.DataFrame:
+    """Independently cross dyadic softmax weights and signal-acceptance/credibility weights.
+
+    Unlike Experiment 7 (which coupled ``beta_T`` with ``info_trust_weight`` and
+    ``beta_X`` with ``credibility_experience_weight``), this 2^4 factorial design
+    varies all four parameters orthogonally on the ``combined`` persistence baseline:
+    ``beta_trust_ep`` in {0.0, 1.5}, ``beta_experience_ep`` in {0.0, 1.5},
+    ``info_trust_weight`` in {0.0, 0.5}, and ``credibility_experience_weight`` in {0.0, 0.5}.
+    """
+    base_cfg = get_scenario_config("combined")
+    specs: list[tuple[SimulationConfig, dict[str, Any], bool, str | None]] = []
+
+    for b_t in (0.0, 1.5):
+        for b_x in (0.0, 1.5):
+            for w_t in (0.0, 0.5):
+                for w_x in (0.0, 0.5):
+                    cfg = replace(
+                        base_cfg,
+                        influence_mode="heterogeneous",
+                        age_effect_mode="zero",
+                        age_experience_corr=0.0,
+                        beta_age_ep=0.0,
+                        beta_age_norm=0.0,
+                        beta_experience_ep=float(b_x),
+                        beta_experience_norm=0.0,
+                        beta_trust_ep=float(b_t),
+                        beta_trust_norm=0.0,
+                        beta_relationship_ep=0.0,
+                        beta_relationship_norm=0.0,
+                        beta_centrality_ep=0.0,
+                        beta_centrality_norm=0.0,
+                        info_trust_weight=float(w_t),
+                        credibility_experience_weight=float(w_x),
+                    )
+                    meta = {
+                        "context": "persistence_combined_ws",
+                        "beta_trust_ep": float(b_t),
+                        "beta_experience_ep": float(b_x),
+                        "info_trust_weight": float(w_t),
+                        "credibility_experience_weight": float(w_x),
+                    }
+                    specs.append((cfg, meta, False, "influence_stats"))
+
+    finals, _ = _run_tasks(_build_tasks(specs, seeds), max_workers=max_workers, executor=executor)
+    return pd.DataFrame(finals)
+
+
+# ---------------------------------------------------------------------------
 # Master Suites
 # ---------------------------------------------------------------------------
 def _run_suite(
