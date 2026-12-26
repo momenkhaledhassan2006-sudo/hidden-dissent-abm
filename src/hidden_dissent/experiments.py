@@ -18,10 +18,8 @@ import pandas as pd
 from hidden_dissent.agent import compute_directed_potentials
 from hidden_dissent.config import SimulationConfig, get_scenario_config
 from hidden_dissent.metrics import (
-    bimodality_coefficient,
     cascade_jump_stats,
     compute_hidden_dissent_at_threshold,
-    hysteresis_area,
     network_segregation_assortativity,
 )
 from hidden_dissent.model import MODEL_METRIC_NAMES, HiddenDissentModel

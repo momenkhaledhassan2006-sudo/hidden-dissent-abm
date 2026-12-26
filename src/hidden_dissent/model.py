@@ -403,8 +403,11 @@ class HiddenDissentModel(mesa.Model):
 
     def _refresh_centralities(self) -> None:
         centralities = compute_node_centralities(self.graph)
+        refresh_degree_weight = self.config.influence_mode == "degree"
         for node_id, agent in self._node_to_agent.items():
             agent.centrality = centralities.get(node_id, 0.0)
+            if refresh_degree_weight:
+                agent.influence_weight = float(max(1.0, self.graph.degree(node_id)))
 
     def _select_seed_nodes(self) -> list[int]:
         nodes = sorted(self._node_to_agent.keys())
@@ -445,7 +448,7 @@ class HiddenDissentModel(mesa.Model):
         seed_nodes = self._select_seed_nodes()
         true_state = float(self.config.true_state)
         trust_mean_default = float(self.config.trust_mean)
-        rel_adj = self.relationship_graph._adj
+        rel_adj = self.relationship_graph.adj
         for seed_node in seed_nodes:
             xi = float(self.rng.normal(0.0, noise_std)) if noise_std > 0.0 else 0.0
             raw_sig = true_state + xi

@@ -154,11 +154,11 @@ class SimulationConfig:
             )
         if not (0.0 <= self.trust_mean <= 1.0):
             raise ValueError(f"trust_mean must be in [0, 1], got {self.trust_mean}")
-        if self.trust_std < 0.0:
-            raise ValueError(f"trust_std must be >= 0, got {self.trust_std}")
-        if self.relationship_std < 0.0:
+        if not math.isfinite(self.trust_std) or self.trust_std < 0.0:
+            raise ValueError(f"trust_std must be finite and >= 0, got {self.trust_std}")
+        if not math.isfinite(self.relationship_std) or self.relationship_std < 0.0:
             raise ValueError(
-                f"relationship_std must be >= 0, got {self.relationship_std}"
+                f"relationship_std must be finite and >= 0, got {self.relationship_std}"
             )
         if self.weak_bridge_strength is not None and not (
             0.0 <= self.weak_bridge_strength <= 1.0
@@ -193,21 +193,21 @@ class SimulationConfig:
             )
         if not (0.0 <= self.stubbornness <= 1.0):
             raise ValueError(f"stubbornness must be in [0, 1], got {self.stubbornness}")
-        if self.social_influence < 0.0:
-            raise ValueError(f"social_influence must be >= 0, got {self.social_influence}")
-        if self.info_weight < 0.0:
-            raise ValueError(f"info_weight must be >= 0, got {self.info_weight}")
+        if not math.isfinite(self.social_influence) or self.social_influence < 0.0:
+            raise ValueError(f"social_influence must be finite and >= 0, got {self.social_influence}")
+        if not math.isfinite(self.info_weight) or self.info_weight < 0.0:
+            raise ValueError(f"info_weight must be finite and >= 0, got {self.info_weight}")
         if not (0.0 < self.confidence_bound <= 1.0):
             raise ValueError(
                 f"confidence_bound must be in (0, 1], got {self.confidence_bound}"
             )
-        if self.dissent_cost < 0.0:
-            raise ValueError(f"dissent_cost must be >= 0, got {self.dissent_cost}")
-        if self.dissent_cost_std < 0.0:
-            raise ValueError(f"dissent_cost_std must be >= 0, got {self.dissent_cost_std}")
-        if self.norm_nonlinearity < 1.0:
+        if not math.isfinite(self.dissent_cost) or self.dissent_cost < 0.0:
+            raise ValueError(f"dissent_cost must be finite and >= 0, got {self.dissent_cost}")
+        if not math.isfinite(self.dissent_cost_std) or self.dissent_cost_std < 0.0:
+            raise ValueError(f"dissent_cost_std must be finite and >= 0, got {self.dissent_cost_std}")
+        if not math.isfinite(self.norm_nonlinearity) or self.norm_nonlinearity < 1.0:
             raise ValueError(
-                f"norm_nonlinearity must be >= 1.0, got {self.norm_nonlinearity}"
+                f"norm_nonlinearity must be finite and >= 1.0, got {self.norm_nonlinearity}"
             )
         if self.norm_salience_mode not in VALID_NORM_SALIENCE_MODES:
             raise ValueError(
@@ -237,12 +237,12 @@ class SimulationConfig:
             )
         if not (0.0 <= self.true_state <= 1.0):
             raise ValueError(f"true_state must be in [0, 1], got {self.true_state}")
-        if self.signal_noise_scale < 0.0:
+        if not math.isfinite(self.signal_noise_scale) or self.signal_noise_scale < 0.0:
             raise ValueError(
-                f"signal_noise_scale must be >= 0, got {self.signal_noise_scale}"
+                f"signal_noise_scale must be finite and >= 0, got {self.signal_noise_scale}"
             )
-        if self.belief_noise_std < 0.0:
-            raise ValueError(f"belief_noise_std must be >= 0, got {self.belief_noise_std}")
+        if not math.isfinite(self.belief_noise_std) or self.belief_noise_std < 0.0:
+            raise ValueError(f"belief_noise_std must be finite and >= 0, got {self.belief_noise_std}")
         if not (0.0 <= self.p_tx <= 1.0):
             raise ValueError(f"p_tx must be in [0, 1], got {self.p_tx}")
         if not (0.0 <= self.delta_hop <= 1.0):
@@ -257,8 +257,8 @@ class SimulationConfig:
             raise ValueError(
                 f"init_belief_mean must be in [0, 1], got {self.init_belief_mean}"
             )
-        if self.init_belief_std < 0.0:
-            raise ValueError(f"init_belief_std must be >= 0, got {self.init_belief_std}")
+        if not math.isfinite(self.init_belief_std) or self.init_belief_std < 0.0:
+            raise ValueError(f"init_belief_std must be finite and >= 0, got {self.init_belief_std}")
         if self.init_belief_block1_mean is not None and not (
             0.0 <= self.init_belief_block1_mean <= 1.0
         ):
@@ -272,9 +272,9 @@ class SimulationConfig:
             raise ValueError(
                 f"init_expression_mean must be in [0, 1] or None, got {self.init_expression_mean}"
             )
-        if self.init_expression_std < 0.0:
+        if not math.isfinite(self.init_expression_std) or self.init_expression_std < 0.0:
             raise ValueError(
-                f"init_expression_std must be >= 0, got {self.init_expression_std}"
+                f"init_expression_std must be finite and >= 0, got {self.init_expression_std}"
             )
         if self.shock_step is not None and self.shock_step < 1:
             raise ValueError(f"shock_step must be >= 1 or None, got {self.shock_step}")
@@ -282,9 +282,9 @@ class SimulationConfig:
             raise ValueError(
                 f"shock_type must be one of {sorted(VALID_SHOCK_TYPES)}, got {self.shock_type!r}"
             )
-        if self.shock_cost_multiplier < 0.0:
+        if not math.isfinite(self.shock_cost_multiplier) or self.shock_cost_multiplier < 0.0:
             raise ValueError(
-                f"shock_cost_multiplier must be >= 0, got {self.shock_cost_multiplier}"
+                f"shock_cost_multiplier must be finite and >= 0, got {self.shock_cost_multiplier}"
             )
         if not (0.0 <= self.shock_rewire_fraction <= 1.0):
             raise ValueError(
@@ -306,9 +306,9 @@ class SimulationConfig:
             raise ValueError(
                 f"shock_bridge_count must be >= 0, got {self.shock_bridge_count}"
             )
-        if self.shock_credibility_multiplier < 0.0:
+        if not math.isfinite(self.shock_credibility_multiplier) or self.shock_credibility_multiplier < 0.0:
             raise ValueError(
-                f"shock_credibility_multiplier must be >= 0, "
+                f"shock_credibility_multiplier must be finite and >= 0, "
                 f"got {self.shock_credibility_multiplier}"
             )
 

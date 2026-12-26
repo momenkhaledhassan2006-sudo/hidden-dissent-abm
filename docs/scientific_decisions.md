@@ -11,7 +11,7 @@ This document records the core modelling decisions made during the scientific re
 3. **Limitations:** Initializing $\bar{e}_0 \neq \bar{b}_0$ builds the private–public gap into $t=0$. It can test *persistence*, but it cannot establish that hidden dissent *emerges* from initially aligned beliefs.
 4. **Reasonable alternatives:** Initialize all scenarios with $e_i(0) = b_i(0)$, or maintain three explicitly separated experimental families.
 5. **Recommended minimal defensible approach:** Partition scenarios into **Family A: Emergence** (`init_expression_mean=None`, enforcing $e_i(0) = b_i(0)$ across symmetric, skewed, and polarized belief distributions), **Family B: Persistence** ($\mu_{b,0} = 0.32, \mu_{e,0} = 0.85$), and **Family C: Transitions** (mid-run shocks at $T_{\text{shock}} = 30$).
-6. **Experimental impact:** Emergence runs show that population-wide pluralistic ignorance ($H_T \ge 0.80$) does **not** spontaneously emerge from aligned initial states when localized counter-evidence is active ($H_T \le 0.013$). Even without counter-evidence, only symmetric initial beliefs with high $c$ generate moderate local falsification ($H_T = 0.154$–$0.232$). Large-scale hidden dissent in this model is primarily a persistence phenomenon.
+6. **Experimental impact:** Emergence runs show that population-wide pluralistic ignorance ($H_T \ge 0.80$) does **not** spontaneously emerge from aligned initial states when localized counter-evidence is active ($H_T \le 0.056$; $0.011$–$0.025$ at $c = 2.5$). Even without counter-evidence, only symmetric initial beliefs with high $c$ generate moderate local falsification ($H_T = 0.159$–$0.231$). Large-scale hidden dissent in this model is primarily a persistence phenomenon.
 
 ---
 
@@ -66,7 +66,7 @@ This document records the core modelling decisions made during the scientific re
 3. **Limitations:** The equation specifies no prior distribution, likelihood function $P(s \mid \theta)$, or conditional-independence derivation; calling it "Bayesian" overstates its mathematical basis.
 4. **Reasonable alternatives:** Construct a full conjugate Beta-Bernoulli or Gaussian likelihood network model, or rename the existing rule accurately.
 5. **Recommended minimal defensible approach:** Rename `"bayesian_log_odds"` $\to$ `"weighted_logit_pooling"` across code, config, tests, and documentation, retaining `"convex_fj"` as the canonical baseline.
-6. **Experimental impact:** Eliminates misleading Bayesian terminology while preserving the robustness check (Experiment 8 shows `weighted_logit_pooling` yields slightly stronger pull toward `true_state=0.15`, e.g., $\bar{b}_T = 0.193$ vs. $0.229$, without altering qualitative regime conclusions).
+6. **Experimental impact:** Eliminates misleading Bayesian terminology while preserving the robustness check (Experiment 8 shows `weighted_logit_pooling` yields slightly stronger pull toward `true_state=0.15`, e.g., $\bar{b}_T = 0.192$ vs. $0.228$, without altering qualitative regime conclusions).
 
 ---
 
