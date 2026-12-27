@@ -723,9 +723,47 @@ def test_network_and_population_size_edge_cases(
         {"shock_info_accuracy": -0.1},
         {"shock_bridge_count": -1},
         {"shock_credibility_multiplier": -0.1},
+        {"trust_std": float("nan")},
+        {"social_influence": float("inf")},
+        {"dissent_cost": float("nan")},
+        {"norm_nonlinearity": float("inf")},
+        {"belief_noise_std": float("nan")},
+        {"shock_cost_multiplier": float("inf")},
     ],
 )
 def test_simulation_config_validation_rejects_invalid_bounds(bad_kwargs: dict[str, object]) -> None:
     """SimulationConfig raises ValueError on out-of-range or invalid parameter values."""
     with pytest.raises(ValueError):
         SimulationConfig(**bad_kwargs)
+
+
+def test_extreme_beta_does_not_overflow_and_degree_weight_refreshes_on_shock() -> None:
+    """Large beta values stay finite via clamping, and degree weights refresh after topology shocks."""
+    cfg = SimulationConfig(
+        n_agents=10,
+        influence_mode="heterogeneous",
+        beta_experience_ep=1000.0,
+        beta_trust_norm=1000.0,
+        signal_rate=0.0,
+        info_weight=0.0,
+    )
+    model = HiddenDissentModel(**cfg.to_model_kwargs(), rng=7)
+    model.step()
+    for a in model.agents:
+        assert math.isfinite(a.private_belief)
+        assert math.isfinite(a.public_expression)
+
+    cfg_deg = SimulationConfig(
+        n_agents=20,
+        network_type="homophilic_sbm",
+        homophily=0.8,
+        influence_mode="degree",
+        shock_step=2,
+        shock_type="community_bridge",
+        shock_bridge_count=8,
+    )
+    m_deg = HiddenDissentModel(**cfg_deg.to_model_kwargs(), rng=11)
+    for _ in range(3):
+        m_deg.step()
+    for node_id, agent in m_deg._node_to_agent.items():
+        assert agent.influence_weight == pytest.approx(float(max(1.0, m_deg.graph.degree(node_id))))

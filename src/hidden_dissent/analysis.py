@@ -1277,6 +1277,64 @@ def _plot_exp8_robustness_thresholds(
     return out_path
 
 
+# ---------------------------------------------------------------------------
+# Figure 11: Exp 9 — Decoupled 2^4 Trust/Experience Softmax vs. Signal Gating
+# ---------------------------------------------------------------------------
+def _plot_exp9_decoupled_trust_experience(exp9_df: pd.DataFrame, out_path: Path) -> Path:
+    factors = [
+        "beta_trust_ep",
+        "beta_experience_ep",
+        "info_trust_weight",
+        "credibility_experience_weight",
+    ]
+    pretty = {
+        "beta_trust_ep": r"$\beta_T^{\mathrm{ep}}$",
+        "beta_experience_ep": r"$\beta_X^{\mathrm{ep}}$",
+        "info_trust_weight": r"$\omega_T$",
+        "credibility_experience_weight": r"$\phi_X$",
+    }
+
+    def _fmt_term(term: str) -> str:
+        sep = "*" if "*" in term else ":"
+        return r" $\times$ ".join(pretty.get(tok.strip(), tok.strip()) for tok in term.split(sep))
+
+    panels = [
+        ("mean_falsification_gap", "A. Falsification Gap $G_T$"),
+        ("belief_mae", "B. Private Belief Error $\\mathrm{MAE}_T$"),
+        ("influence_gini_ep", "C. Epistemic Influence Gini"),
+    ]
+    fig, axes = plt.subplots(1, 3, figsize=(15.0, 4.8))
+    for ax, (target, title) in zip(axes, panels):
+        eff_df = compute_factorial_effects(exp9_df, factors, target)
+        eff_sub = eff_df[eff_df["order"] <= 2].copy().sort_values("effect")
+        y = np.arange(len(eff_sub))
+        vals = eff_sub["effect"].to_numpy(dtype=float)
+        errs = np.vstack(
+            [
+                np.maximum(0.0, vals - eff_sub["ci95_low"].to_numpy(dtype=float)),
+                np.maximum(0.0, eff_sub["ci95_high"].to_numpy(dtype=float) - vals),
+            ]
+        )
+        colors = ["#0072B2" if o == 1 else "#E69F00" for o in eff_sub["order"]]
+        ax.barh(y, vals, xerr=errs, capsize=2.5, color=colors, alpha=0.88)
+        ax.axvline(0.0, color="#333333", lw=1.0)
+        ax.set_yticks(y)
+        ax.set_yticklabels([_fmt_term(t) for t in eff_sub["term"]], fontsize=8.4)
+        ax.set_xlabel("Factorial effect (95% CI)")
+        ax.set_title(title, fontweight="bold")
+
+    fig.suptitle(
+        "Experiment 9: Decoupled $2^4$ Factorial — Dyadic Softmax Weights ($\\beta_T^{\\mathrm{ep}}, \\beta_X^{\\mathrm{ep}}$) vs. Signal Gating ($\\omega_T, \\phi_X$)",
+        fontsize=11.6,
+        fontweight="bold",
+        y=1.02,
+    )
+    fig.tight_layout()
+    fig.savefig(out_path, bbox_inches="tight")
+    plt.close(fig)
+    return out_path
+
+
 def generate_all_figures(results_dir: Path, figures_dir: Path) -> list[Path]:
     """Generate all publication-quality PNG figures strictly from saved CSV outputs."""
     _apply_plot_style()
@@ -1383,6 +1441,15 @@ def generate_all_figures(results_dir: Path, figures_dir: Path) -> list[Path]:
                 pd.read_csv(rob_path),
                 pd.read_csv(thresh_path),
                 fig_dir / "fig10_exp8_robustness_thresholds.png",
+            )
+        )
+
+    exp9_path = res_dir / "exp9_decoupled_trust_experience.csv"
+    if exp9_path.exists():
+        generated.append(
+            _plot_exp9_decoupled_trust_experience(
+                pd.read_csv(exp9_path),
+                fig_dir / "fig11_exp9_decoupled_trust_experience.png",
             )
         )
 

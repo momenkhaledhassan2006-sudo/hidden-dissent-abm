@@ -87,8 +87,10 @@ def compute_directed_potentials(
 
     agg = config.influence_aggregation
     if agg == "exponential":
-        v_ep = w_base * math.exp(score_ep)
-        v_norm = w_base * math.exp(score_norm)
+        # Guard against float overflow for very large beta_* while keeping
+        # standard scores bit-for-bit identical to math.exp(score).
+        v_ep = w_base * math.exp(min(700.0, max(-700.0, score_ep)))
+        v_norm = w_base * math.exp(min(700.0, max(-700.0, score_norm)))
     elif agg == "additive":
         v_ep = w_base * max(1e-6, 1.0 + score_ep)
         v_norm = w_base * max(1e-6, 1.0 + score_norm)

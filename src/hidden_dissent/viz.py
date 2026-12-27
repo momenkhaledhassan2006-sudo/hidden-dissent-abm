@@ -27,16 +27,65 @@ from hidden_dissent.metrics import compute_model_metrics
 from hidden_dissent.model import HiddenDissentModel
 
 
+_SLIDER_PARAM_KEYS: tuple[str, ...] = (
+    "dissent_cost",
+    "norm_nonlinearity",
+    "social_influence",
+    "stubbornness",
+    "confidence_bound",
+    "age_effect_mode",
+    "beta_experience_ep",
+    "beta_trust_ep",
+    "beta_age_norm",
+    "beta_relationship_norm",
+    "signal_rate",
+    "info_accuracy",
+    "info_trust_weight",
+    "true_state",
+    "n_agents",
+)
+
+
+def _preset_slider_values(scenario: str) -> dict[str, Any]:
+    """Return canonical slider defaults for a named preset."""
+    cfg = get_scenario_config(scenario) if scenario in SCENARIO_NAMES else SimulationConfig()
+    return {k: getattr(cfg, k) for k in _SLIDER_PARAM_KEYS}
+
+
 class _SolaraHiddenDissentModel(HiddenDissentModel):
     """Thin ``SolaraViz`` adapter preserving string ``scenario`` selection.
 
     ``mesa.Model.__init__`` sets ``self.scenario`` to an empty
     ``mesa.experimental.scenarios.Scenario`` object, which causes Mesa 3.5.5's
     ``ModelController.do_reset`` to overwrite a string ``scenario`` parameter
-    with a ``Scenario`` instance on Reset. Clearing ``self._scenario = None``
-    after initialization keeps ``SolaraViz`` compatible with our ``scenario``
-    preset selector while preserving all ``HiddenDissentModel`` semantics.
+    with a ``Scenario`` instance on Reset. In addition, SolaraViz passes every
+    slider value as an explicit kwarg on Reset; when the user switches the
+    ``scenario`` dropdown to another preset, any slider still equal to the
+    *previous* preset's default is ignored so the newly selected preset's true
+    parameters load cleanly without changing ``HiddenDissentModel`` itself.
     """
+
+    _last_preset_name: str | None = None
+    _last_preset_defaults: dict[str, Any] | None = None
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        scenario = kwargs.get("scenario")
+        if (
+            isinstance(scenario, str)
+            and scenario in SCENARIO_NAMES
+            and self.__class__._last_preset_name is not None
+            and scenario != self.__class__._last_preset_name
+            and self.__class__._last_preset_defaults is not None
+        ):
+            prev_defaults = self.__class__._last_preset_defaults
+            for key in _SLIDER_PARAM_KEYS:
+                if key in kwargs and kwargs[key] == prev_defaults.get(key):
+                    kwargs.pop(key)
+
+        super().__init__(*args, **kwargs)
+        if isinstance(scenario, str) and scenario in SCENARIO_NAMES:
+            self.__class__._last_preset_name = scenario
+            self.__class__._last_preset_defaults = _preset_slider_values(scenario)
 
     def _initialize(
         self,
